@@ -1,0 +1,33 @@
+name: Rust Worker checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "workers/**"
+      - "cloudflare/**"
+      - ".github/workflows/rust-worker.yml"
+  push:
+    branches: [cloudflare-rust-v2]
+    paths:
+      - "workers/**"
+      - "cloudflare/**"
+      - ".github/workflows/rust-worker.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format
+        run: cargo fmt --manifest-path workers/api/Cargo.toml -- --check
+      - name: Test
+        run: cargo test --manifest-path workers/api/Cargo.toml
+      - name: Clippy
+        run: cargo clippy --manifest-path workers/api/Cargo.toml --all-targets -- -D warnings
