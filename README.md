@@ -82,3 +82,23 @@ bun run build      # build standalone (Docker/VM)
 Estructura: `src/lib/` (motor, agente, CRM, sync GitHub, MCP, notificaciones) · `src/app/` (API + UI) · `pages-ui/` (dashboard estático de Pages) · `deploy/` (instalador VM) · `docs/` (arquitectura y operación).
 
 Guía completa de la app: [README-alicemail.md](README-alicemail.md) · Arquitectura del ecosistema: [docs/ECOSISTEMA.md](docs/ECOSISTEMA.md)
+
+
+---
+
+## AliceMail 2.0 — Cloudflare + Rust migration
+
+The current main branch is the legacy deployment. The isolated migration track is being developed on the [cloudflare-rust-v2 branch](https://github.com/eddyflores100-lang/alicemail/tree/cloudflare-rust-v2).
+
+The new target is a multi-workspace platform with:
+- audience imports with field mapping, consent evidence, duplicate checks and global suppression;
+- separate sender-provider connections and customer lists;
+- versioned email and landing-page design studio;
+- campaign review and explicit human approval;
+- CRM attribution, opportunity tracking and revisit tasks;
+- specialized AI agents operating in propose-only mode;
+- Rust Workers, per-tenant SQLite Durable Objects, R2 and Queues.
+
+No Docker or VM is required by the target architecture. Email delivery and inbound messages use supported provider APIs/webhooks; Workers is not an SMTP/IMAP mailbox provider.
+
+The current Cloudflare account has reached its 10-D1 database limit, so the staging branch uses SQLite-backed Durable Objects rather than taking over another project's database. Existing production infrastructure is unchanged. Real sends remain disabled until consent, suppression, authentication and provider webhook controls pass review.
