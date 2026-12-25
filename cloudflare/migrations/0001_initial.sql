@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS memberships (
 CREATE TABLE IF NOT EXISTS audience_lists (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
  name TEXT NOT NULL, description TEXT, source_label TEXT, created_by TEXT REFERENCES users(id),
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,name)
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,name), UNIQUE(id,tenant_id)
 );
 CREATE TABLE IF NOT EXISTS contacts (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS list_members (
  tenant_id TEXT NOT NULL, list_id TEXT NOT NULL REFERENCES audience_lists(id) ON DELETE CASCADE,
  contact_id TEXT NOT NULL, added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY(list_id,contact_id),
+ FOREIGN KEY(list_id,tenant_id) REFERENCES audience_lists(id,tenant_id) ON DELETE CASCADE,
  FOREIGN KEY(contact_id,tenant_id) REFERENCES contacts(id,tenant_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS consent_records (
@@ -57,14 +58,14 @@ CREATE TABLE IF NOT EXISTS sender_connections (
  credential_secret_name TEXT NOT NULL, verified_at TEXT,
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verified','paused','error')),
  provider_limit_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- UNIQUE(tenant_id,from_email)
+ UNIQUE(tenant_id,from_email), UNIQUE(id,tenant_id)
 );
 CREATE TABLE IF NOT EXISTS designs (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
  kind TEXT NOT NULL CHECK(kind IN ('email','landing_page')), name TEXT NOT NULL,
  version INTEGER NOT NULL DEFAULT 1, document_json TEXT NOT NULL, preview_r2_key TEXT,
  created_by TEXT REFERENCES users(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,kind,name,version)
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,kind,name,version), UNIQUE(id,tenant_id)
 );
 CREATE TABLE IF NOT EXISTS campaigns (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -75,7 +76,11 @@ CREATE TABLE IF NOT EXISTS campaigns (
  email_design_id TEXT REFERENCES designs(id), landing_design_id TEXT REFERENCES designs(id),
  scheduled_at TEXT, approved_by TEXT REFERENCES users(id), approved_at TEXT,
  created_by TEXT REFERENCES users(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(id,tenant_id),
+ FOREIGN KEY(audience_list_id,tenant_id) REFERENCES audience_lists(id,tenant_id),
+ FOREIGN KEY(sender_connection_id,tenant_id) REFERENCES sender_connections(id,tenant_id),
+ FOREIGN KEY(email_design_id,tenant_id) REFERENCES designs(id,tenant_id),
+ FOREIGN KEY(landing_design_id,tenant_id) REFERENCES designs(id,tenant_id)
 );
 CREATE INDEX IF NOT EXISTS idx_campaigns_tenant_status ON campaigns(tenant_id,status);
 CREATE TABLE IF NOT EXISTS campaign_recipients (
@@ -84,6 +89,7 @@ CREATE TABLE IF NOT EXISTS campaign_recipients (
  CHECK(status IN ('pending','queued','sent','delivered','replied','bounced','suppressed','failed','cancelled')),
  provider_message_id TEXT, idempotency_key TEXT NOT NULL UNIQUE, sent_at TEXT, last_event_at TEXT,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(campaign_id,tenant_id) REFERENCES campaigns(id,tenant_id) ON DELETE CASCADE,
  FOREIGN KEY(contact_id,tenant_id) REFERENCES contacts(id,tenant_id) ON DELETE CASCADE,
  UNIQUE(campaign_id,contact_id)
 );
@@ -92,7 +98,9 @@ CREATE TABLE IF NOT EXISTS message_events (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
  campaign_id TEXT REFERENCES campaigns(id), contact_id TEXT, provider_event_id TEXT,
  event_type TEXT NOT NULL, payload_json TEXT NOT NULL DEFAULT '{}', occurred_at TEXT NOT NULL,
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,provider_event_id)
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,provider_event_id),
+ FOREIGN KEY(campaign_id,tenant_id) REFERENCES campaigns(id,tenant_id),
+ FOREIGN KEY(contact_id,tenant_id) REFERENCES contacts(id,tenant_id)
 );
 CREATE TABLE IF NOT EXISTS crm_opportunities (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -100,8 +108,9 @@ CREATE TABLE IF NOT EXISTS crm_opportunities (
  stage TEXT NOT NULL DEFAULT 'new' CHECK(stage IN ('new','qualified','proposal','won','lost','nurture')),
  value_minor INTEGER, currency TEXT, owner_user_id TEXT REFERENCES users(id), outcome TEXT,
  next_revisit_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- FOREIGN KEY(contact_id,tenant_id) REFERENCES contacts(id,tenant_id) ON DELETE CASCADE
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(id,tenant_id),
+ FOREIGN KEY(contact_id,tenant_id) REFERENCES contacts(id,tenant_id) ON DELETE CASCADE,
+ FOREIGN KEY(campaign_id,tenant_id) REFERENCES campaigns(id,tenant_id)
 );
 CREATE INDEX IF NOT EXISTS idx_opportunities_revisit ON crm_opportunities(tenant_id,next_revisit_at);
 CREATE TABLE IF NOT EXISTS crm_tasks (
@@ -109,7 +118,9 @@ CREATE TABLE IF NOT EXISTS crm_tasks (
  contact_id TEXT, opportunity_id TEXT REFERENCES crm_opportunities(id) ON DELETE CASCADE,
  title TEXT NOT NULL, due_at TEXT, status TEXT NOT NULL DEFAULT 'open'
  CHECK(status IN ('open','done','cancelled')), assigned_to TEXT REFERENCES users(id),
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(contact_id,tenant_id) REFERENCES contacts(id,tenant_id),
+ FOREIGN KEY(opportunity_id,tenant_id) REFERENCES crm_opportunities(id,tenant_id)
 );
 CREATE TABLE IF NOT EXISTS agent_runs (
  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
