@@ -3,6 +3,7 @@ use worker::*;
 
 pub mod import;
 pub mod agents;
+pub mod mail_provider;
 
 #[derive(Serialize)]
 struct Health {
