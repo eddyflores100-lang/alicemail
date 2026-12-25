@@ -1,0 +1,23 @@
+name = "alicemail-api-staging"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-12-25"
+workers_dev = true
+
+[build]
+command = "cargo install -q worker-build && worker-build --release"
+
+[[durable_objects.bindings]]
+name = "TENANT_STORE"
+class_name = "TenantStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TenantStore"]
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "alicemail-assets-staging"
+
+[[queues.producers]]
+binding = "EVENTS"
+queue = "alicemail-events-staging"
