@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use worker::*;
 
+mod import;
+
 #[derive(Serialize)]
 struct Health {
     status: &'static str,
