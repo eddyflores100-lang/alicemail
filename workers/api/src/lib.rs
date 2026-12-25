@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use worker::*;
 
 pub mod import;
+pub mod agents;
 
 #[derive(Serialize)]
 struct Health {
