@@ -55,8 +55,14 @@ pub async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 fn with_cors(mut response: Response) -> Response {
     let headers = response.headers_mut();
     let _ = headers.set("Access-Control-Allow-Origin", "https://app.alicelabs.site");
-    let _ = headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-    let _ = headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
+    let _ = headers.set(
+        "Access-Control-Allow-Methods",
+        "GET, POST, PATCH, DELETE, OPTIONS",
+    );
+    let _ = headers.set(
+        "Access-Control-Allow-Headers",
+        "Authorization, Content-Type, Idempotency-Key",
+    );
     let _ = headers.set("Vary", "Origin");
     response
 }
