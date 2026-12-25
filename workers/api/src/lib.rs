@@ -100,7 +100,7 @@ pub async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         (Method::Get, "/ready") => {
             let namespace = env.durable_object("TENANT_STORE")?;
             let store = namespace.get_by_name("alicemail-staging")?;
-            let response = store.fetch_with_str("https://tenant-store/health").await?;
+            let mut response = store.fetch_with_str("https://tenant-store/health").await?;
             let body = response.text().await?;
             Response::ok(body)?
         }
