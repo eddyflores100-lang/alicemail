@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use worker::*;
 
-mod import;
+pub mod import;
 
 #[derive(Serialize)]
 struct Health {
