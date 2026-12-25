@@ -1,0 +1,13 @@
+[package]
+name = "alicemail-api"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worker = { version = "0.5", features = ["d1"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
