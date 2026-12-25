@@ -102,3 +102,13 @@ The new target is a multi-workspace platform with:
 No Docker or VM is required by the target architecture. Email delivery and inbound messages use supported provider APIs/webhooks; Workers is not an SMTP/IMAP mailbox provider.
 
 The current Cloudflare account has reached its 10-D1 database limit, so the staging branch uses SQLite-backed Durable Objects rather than taking over another project's database. Existing production infrastructure is unchanged. Real sends remain disabled until consent, suppression, authentication and provider webhook controls pass review.
+
+
+## Demo pública de AliceMail 2.0
+
+- **Interfaz:** https://alicemail.pages.dev
+- **Cloudflare Pages project:** `alicemail`
+- **Fuente:** `pages-ui/` en la rama `cloudflare-rust-v2`
+- **Funciones de demostración:** importación CSV local con revisión de permiso, remitentes pendientes, editor HTML con preview aislado, borradores de campañas, CRM y revisitas.
+- **Límite actual:** los datos del navegador son temporales; no existe todavía backend autenticado conectado a esta interfaz y no se realizan envíos reales.
+- **Seguridad:** no se solicitan ni guardan claves API en el navegador. Las campañas reales requerirán backend, proveedor aprobado, consentimiento demostrable, supresión y aprobación humana.
