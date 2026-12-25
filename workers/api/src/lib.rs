@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use worker::*;
 
-pub mod import;
 pub mod agents;
+pub mod import;
 pub mod mail_provider;
 
 #[derive(Serialize)]
