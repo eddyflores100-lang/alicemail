@@ -1,754 +1,83 @@
-// ═══════════════════════════════════════════════════════════════
-// ALICE — Dashboard (GitHub Pages) · vanilla JS, sin dependencias
-// Lee state.json del repo privado alice-data vía GitHub Contents API
-// y escribe comandos / CSV / mailboxes.json hacia la VM.
-// ═══════════════════════════════════════════════════════════════
 'use strict';
-
-const LS = {
-  get repo() { return localStorage.getItem('alice_repo') || ''; },
-  set repo(v) { localStorage.setItem('alice_repo', v); },
-  get token() { return localStorage.getItem('alice_token') || ''; },
-  set token(v) { localStorage.setItem('alice_token', v); },
-  get interval() { return parseInt(localStorage.getItem('alice_interval') || '45', 10); },
-  set interval(v) { localStorage.setItem('alice_interval', String(v)); },
-};
-
-let ST = null;          // último state.json parseado
-let pollTimer = null;
-let currentView = 'panel';
-let cmdLogCache = [];
-
-// ── Utilidades ──
-const $ = (sel) => document.querySelector(sel);
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-function toast(msg, isErr) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.classList.toggle('err', Boolean(isErr));
-  t.classList.remove('hidden');
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.add('hidden'), 3800);
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const KEY='alicemail-demo-v2';
+const initial={contacts:[],lists:[],senders:[],designs:[],campaigns:[],opportunities:[],tasks:[],events:[]};
+let data=load(),route=location.hash.slice(1)||'overview',selectedDesign=null,csvRows=[];
+function load(){try{return {...initial,...JSON.parse(sessionStorage.getItem(KEY)||'{}')}}catch{return structuredClone(initial)}}
+function save(){sessionStorage.setItem(KEY,JSON.stringify(data));$('#navContacts').textContent=data.contacts.length}
+function id(){return crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2)}
+function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.remove('show'),2600)}
+function fmtDate(v){if(!v)return '—';return new Date(v+'T12:00:00').toLocaleDateString('es-EC',{day:'2-digit',month:'short',year:'numeric'})}
+function setPage(title,html){$('#pageTitle').textContent=title;$('#pageContent').innerHTML=html;$$('[data-route]').forEach(a=>a.classList.toggle('active',a.dataset.route===route))}
+function head(kicker,title,desc,actions=''){return '<div class="page-head"><div><div class="eyebrow">'+kicker+'</div><h1>'+title+'</h1><p>'+desc+'</p></div><div class="actions">'+actions+'</div></div>'}
+function btn(label,act,cls=''){return '<button class="btn '+cls+'" data-action="'+act+'">'+label+'</button>'}
+function stat(label,value,foot,icon){return '<div class="card stat"><div class="stat-top"><span>'+label+'</span><span class="stat-icon">'+icon+'</span></div><div class="stat-value">'+value+'</div><div class="stat-foot">'+foot+'</div></div>'}
+function contactName(c){return [c.first_name,c.last_name].filter(Boolean).join(' ')||c.email}
+function eligible(c){return c.permission_status==='granted'&&!c.suppressed}
+function overview(){const contacts=data.contacts.length,good=data.contacts.filter(eligible).length,active=data.campaigns.filter(c=>!['completed','cancelled'].includes(c.status)).length,rev=data.opportunities.filter(o=>o.stage==='won').length,tasks=data.tasks.filter(t=>t.status==='open').length;
+ const counts=['Nuevo','Contactado','Calificado','Propuesta','Ganado','Nutrir'].map(x=>data.opportunities.filter(o=>o.stage===x.toLowerCase()).length);
+ return head('PANEL DE CONTROL','Tu espacio de campañas, en orden.','Gestiona audiencias, creatividad, campañas y relaciones desde un solo lugar.',btn('＋ Nueva campaña','new-campaign','primary'))+
+ '<div class="notice"><strong>Modo de demostración:</strong> los datos se guardan temporalmente en esta sesión. No se envían correos, no se conectan buzones y no se suben listas al servidor. Para activar operaciones reales faltan autenticación, API segura y proveedor verificado.</div>'+
+ '<div class="grid stats">'+stat('Contactos importados',contacts,'En este navegador','◎')+stat('Con permiso documentado',good,'Elegibles para revisión','✓')+stat('Campañas en preparación',active,'Borradores y revisión','◉')+stat('Revisitas pendientes',tasks,'Tareas abiertas','↻')+'</div>'+
+ '<div class="banner"><div><b>De la lista al seguimiento, sin perder el contexto.</b><p>Importa contactos con evidencia de permiso, crea una pieza y registra cada resultado.</p></div>'+btn('Importar audiencia','import','')+'</div>'+
+ '<div class="grid overview-grid"><div class="card"><div class="card-head"><div><h3>Embudo de oportunidades</h3><p>Estado actual del CRM</p></div><span class="tag blue">CRM</span></div><div class="card-body"><div class="pipeline">'+[1,2,3,4,5].map((x)=>'<span style="flex:'+Math.max(1,counts[x-1])+'"></span>').join('')+'</div><div class="legend">'+['Nuevo','Contactado','Calificado','Propuesta','Ganado','Nutrir'].map((x,i)=>'<div>'+x+'<b>'+counts[i]+'</b></div>').join('')+'</div></div></div>'+
+ '<div class="card"><div class="card-head"><div><h3>Próximas revisitas</h3><p>Seguimiento que no debe quedarse atrás</p></div><a href="#crm" class="tag">Ver CRM →</a></div><div class="card-body">'+(data.tasks.filter(t=>t.status==='open').slice(0,4).map(t=>'<div class="activity"><span class="activity-icon">↻</span><div><b>'+esc(t.title)+'</b><small>'+esc(t.contact||'Contacto')+' · '+fmtDate(t.due_at)+'</small></div></div>').join('')||'<div class="empty">Todavía no hay revisitas pendientes.</div>')+'</div></div></div>';
 }
-
-function timeAgo(isoStr) {
-  if (!isoStr) return '—';
-  const min = Math.floor((Date.now() - new Date(isoStr).getTime()) / 60000);
-  if (min < 1) return 'ahora';
-  if (min < 60) return `hace ${min} min`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return `hace ${h} h`;
-  return `hace ${Math.floor(h / 24)} d`;
-}
-
-function todayKey() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function connected() { return Boolean(LS.repo && LS.token); }
-
-// ── Cliente GitHub (Contents API) ──
-async function ghFetch(path, acceptRaw) {
-  const url = `https://api.github.com/repos/${LS.repo}/contents/${path}?ref=main&t=${Date.now()}`;
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${LS.token}`,
-      Accept: acceptRaw ? 'application/vnd.github.raw' : 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-    cache: 'no-store',
-  });
-  if (res.status === 404) return { status: 404, data: null };
-  if (res.status === 200) return { status: 200, data: acceptRaw ? await res.text() : await res.json() };
-  const body = await res.json().catch(() => ({}));
-  throw new Error(`GitHub ${res.status}: ${body.message || res.statusText}`);
-}
-
-async function ghPut(path, contentStr, message) {
-  let sha = null;
-  try {
-    const cur = await ghFetch(path);
-    if (cur.status === 200 && cur.data && cur.data.sha) sha = cur.data.sha;
-  } catch (e) { /* no existe todavía */ }
-  const res = await fetch(`https://api.github.com/repos/${LS.repo}/contents/${path}`, {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${LS.token}`,
-      Accept: 'application/vnd.github+json',
-      'Content-Type': 'application/json',
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-    body: JSON.stringify({
-      message,
-      content: btoa(unescape(encodeURIComponent(contentStr))),
-      branch: 'main',
-      ...(sha ? { sha } : {}),
-    }),
-  });
-  if (res.status !== 200 && res.status !== 201) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(`GitHub ${res.status}: ${body.message || res.statusText}`);
-  }
-  return true;
-}
-
-async function refreshState(manual) {
-  if (!connected()) { render(); return; }
-  try {
-    const r = await ghFetch('state.json', true);
-    if (r.status === 200) {
-      try { ST = JSON.parse(r.data); } catch { ST = null; }
-    } else {
-      ST = null;
-    }
-    setConnOk(true);
-  } catch (err) {
-    setConnOk(false, err.message);
-    if (manual) toast('Error al leer estado: ' + err.message, true);
-  }
-  updateFoot();
-  render();
-  $('#lastUpdate').textContent = ST ? `act. ${new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'sin datos aún';
-}
-
-function setConnOk(ok, errMsg) {
-  const pill = $('#connPill');
-  pill.classList.toggle('ok', ok);
-  $('#connText').textContent = ok ? `Conectado · ${LS.repo.split('/')[0]}` : (errMsg ? 'Error de conexión' : 'Sin conectar');
-  pill.title = errMsg || (ok ? `Repositorio ${LS.repo}` : 'Configura el token en ⚙️ Configuración');
-}
-
-function updateFoot() {
-  const bar = $('#footQuotaBar'), txt = $('#footQuotaText');
-  if (ST && ST.quota) {
-    const cap = ST.quota.campaignCap || 0, sent = ST.quota.campaignSentToday || 0;
-    txt.textContent = `${sent} / ${cap} correos hoy`;
-    bar.style.width = cap ? `${Math.min(100, Math.round((sent / cap) * 100))}%` : '0%';
-  } else {
-    txt.textContent = '— / — hoy';
-    bar.style.width = '0%';
-  }
-}
-
-function startPolling() {
-  if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(() => refreshState(false), Math.max(15, LS.interval) * 1000);
-}
-
-// ── Router ──
-const VIEWS = {
-  panel:    { title: 'Panel', render: viewPanel },
-  crm:      { title: 'CRM de leads', render: viewCrm },
-  agentes:  { title: 'Agente IA', render: viewAgentes },
-  buzones:  { title: 'Buzones', render: viewBuzones },
-  promos:   { title: 'Promociones', render: viewPromos },
-  comandos: { title: 'Consola de comandos', render: viewComandos },
-  importar: { title: 'Importar leads', render: viewImportar },
-  config:   { title: 'Configuración', render: viewConfig },
-};
-
-function route() {
-  const hash = (location.hash || '#/panel').replace('#/', '');
-  currentView = VIEWS[hash] ? hash : 'panel';
-  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === currentView));
-  $('#viewTitle').textContent = VIEWS[currentView].title;
-  render();
-  $('#sidebar').classList.remove('open');
-}
-
-function render() {
-  $('#content').innerHTML = VIEWS[currentView].render();
-  bindView();
-}
-
-// ═══════════════ VISTA: PANEL ═══════════════
-function viewPanel() {
-  if (!connected()) return setupGuide('Conecta el dashboard para ver tu ecosistema en vivo');
-  if (!ST) return emptyState('El ecosistema aún no ha reportado estado.', 'La VM empuja state.json cada ~4 minutos. Arranca el motor en tu VM (ver Configuración) y vuelve en unos minutos.');
-
-  const q = ST.quota || {};
-  const k = ST.kpi || {};
-  const bs = k.byStage || {};
-  const eng = ST.engine || {};
-  const cap = q.campaignCap || 0, sent = q.campaignSentToday || 0;
-  const pct = cap ? Math.round((sent / cap) * 100) : 0;
-
-  return `
-  <div class="grid grid-kpi">
-    <div class="card kpi hero-quota" style="grid-column: span 2;">
-      <h3>Correos que puedes enviar hoy</h3>
-      <div class="big">${esc(sent)} <small>/ ${esc(cap)}</small></div>
-      <div class="bar" style="margin-top:10px"><div class="bar-fill" style="width:${pct}%"></div></div>
-      <div class="sub">Campaña: ${esc(q.campaignRemaining ?? '—')} disponibles · Warmup: ${esc(q.warmupToday ?? 0)} · Total enviado hoy: ${esc(q.totalToday ?? 0)}</div>
-    </div>
-    <div class="card kpi"><div class="num num-red">${esc(bs.CALIENTE ?? 0)}</div><div class="lbl">Leads calientes</div><div class="sub">${esc(((k.byTemp || {}).HOT ?? 0))} calificados HOT por la IA</div></div>
-    <div class="card kpi"><div class="num num-blue">${esc(bs.FRIO ?? 0)}</div><div class="lbl">Leads fríos</div><div class="sub">${esc(k.leadsTotal ?? 0)} leads en total</div></div>
-    <div class="card kpi"><div class="num">${esc(bs.RECHAZADO ?? 0)}</div><div class="lbl">Rechazados</div><div class="sub">suprimidos automáticamente</div></div>
-    <div class="card kpi"><div class="num num-violet">${esc(k.opensToday ?? 0)}</div><div class="lbl">Aperturas hoy</div><div class="sub">${esc(k.repliesToday ?? 0)} respuestas · ${esc(k.bouncesToday ?? 0)} rebotes</div></div>
-  </div>
-
-  <div class="grid grid-2" style="margin-top:14px">
-    <div class="card">
-      <h3>Motor y agente</h3>
-      <div class="mb-row"><div>
-        <div class="mb-email">⚙️ Motor de envío ${eng.workerEnabled ? '<span class="badge badge-green">ACTIVO</span>' : '<span class="badge badge-red">PAUSADO</span>'}</div>
-        <div class="mb-meta">Ventana humana ${esc(eng.window || '—')} · Tope global ${esc(eng.dailyCapGlobal ?? '—')}/día</div>
-      </div></div>
-      <div class="mb-row"><div>
-        <div class="mb-email">🤖 Agente IA ${eng.agentEnabled ? '<span class="badge badge-green">ENCENDIDO</span>' : '<span class="badge badge-amber">APAGADO</span>'}</div>
-        <div class="mb-meta">Autonomía: <b>${esc(eng.agentAutonomy || '—')}</b> · bandeja pendiente de clasificar: ${esc(k.inboxPending ?? 0)}</div>
-      </div></div>
-      ${ST.sync ? `<div class="mb-row"><div>
-        <div class="mb-email">🛰️ Puente GitHub ↔ VM</div>
-        <div class="mb-meta">Último push: ${timeAgo(ST.sync.lastPush)} · comandos procesados: ${esc(ST.sync.commandsProcessed ?? 0)} · imports: ${esc(ST.sync.importsProcessed ?? 0)}${ST.sync.lastError ? ` · <span style="color:var(--red)">${esc(ST.sync.lastError)}</span>` : ''}</div>
-      </div></div>` : ''}
-    </div>
-    <div class="card">
-      <h3>Actividad reciente del CRM</h3>
-      <div class="feed">
-        ${(((ST.crm || {}).recentMoves || []).slice(0, 10)).map((ev) => `
-          <div class="feed-item">
-            <span class="t">${timeAgo(ev.at)}</span>
-            <span class="msg">${eventIcon(ev.type)} <b>${esc(ev.lead || '')}</b> — ${esc(ev.title)}${ev.detail ? ` <span class="muted">· ${esc(ev.detail)}</span>` : ''}</span>
-          </div>`).join('') || '<div class="kb-empty">Sin movimientos todavía</div>'}
-      </div>
-    </div>
-  </div>
-
-  <div class="grid grid-2" style="margin-top:14px">
-    <div class="card">
-      <h3>Cuota por buzón</h3>
-      ${((q.byMailbox || []).length ? (q.byMailbox).map((m) => `
-        <div class="mb-row">
-          <div style="min-width:150px"><div class="mb-email">${esc(m.email)}</div><div class="mb-meta">${esc(m.displayName || '')}</div></div>
-          <div class="mb-progress">
-            <div class="bar"><div class="bar-fill" style="width:${m.campaignLimit ? Math.min(100, Math.round((m.campaignSent / m.campaignLimit) * 100)) : 0}%"></div></div>
-            <span>campaña ${m.campaignSent}/${m.campaignLimit} · warmup ${m.warmupSent}/${m.warmupTarget}</span>
-          </div>
-        </div>`).join('') : '<div class="kb-empty">Aún no hay buzones verificados. Dalos de alta en Buzones.</div>')}
-    </div>
-    <div class="card">
-      <h3>Últimas notificaciones (Telegram/WhatsApp)</h3>
-      <div class="feed">
-        ${((ST.notifications || []).slice(0, 8)).map((n) => `
-          <div class="feed-item">
-            <span class="t">${timeAgo(n.at)}</span>
-            <span class="msg">${n.status === 'SENT' ? '✅' : n.status === 'SKIPPED' ? '⏭️' : '⚠️'} <b>${esc(n.title)}</b></span>
-          </div>`).join('') || '<div class="kb-empty">Sin notificaciones. Configura Telegram en el panel de la VM.</div>'}
-      </div>
-    </div>
-  </div>`;
-}
-
-function eventIcon(type) {
-  return { STAGE: '🔀', REENGAGE: '🔁', ANGLE: '🎯', REPLY: '💬', BOUNCE: '↩️', SENT: '📤', OPEN: '👀', IMPORT: '📥' }[type] || '•';
-}
-
-// ═══════════════ VISTA: CRM ═══════════════
-function viewCrm() {
-  if (!connected()) return setupGuide('El pipeline CRM vive en tu VM — conéctate para verlo');
-  if (!ST) return emptyState('Sin estado del CRM todavía.', 'Cuando la VM reporte, verás aquí las columnas calientes / fríos / rechazados y cada movimiento.');
-
-  const bs = (ST.kpi || {}).byStage || {};
-  const cols = [
-    { key: 'CALIENTE', cls: 'caliente', label: '🔥 Calientes' },
-    { key: 'TIBIO', cls: 'tibio', label: '🌤 Tibios' },
-    { key: 'FRIO', cls: 'frio', label: '❄️ Fríos' },
-    { key: 'RECHAZADO', cls: 'rechazado', label: '🚫 Rechazados' },
-  ];
-  const extra = ['NUEVO', 'CONTACTADO', 'RECUPERADO'];
-
-  return `
-  <div class="section-title">
-    <h2>Pipeline — catalogación automática del agente</h2>
-    <span class="badge badge-dark">${esc((ST.kpi || {}).leadsTotal ?? 0)} leads</span>
-  </div>
-  <div class="kanban">
-    ${cols.map((c) => `
-      <div class="kb-col ${c.cls}">
-        <div class="kb-head"><span class="name">${c.label}</span><span class="count">${esc(bs[c.key] ?? 0)}</span></div>
-        <div class="kb-items">
-          ${(((ST.crm || {}).recentMoves || []).filter((ev) => ev.title && ev.title.toLowerCase().includes(c.key.toLowerCase())).slice(0, 6)).map((ev) => `
-            <div class="kb-item"><div class="email">${esc(ev.lead || '')}</div><div class="meta">${esc(ev.title)} · ${timeAgo(ev.at)}</div></div>`).join('') || '<div class="kb-empty">sin actividad reciente</div>'}
-        </div>
-      </div>`).join('')}
-  </div>
-
-  <div class="section-title"><h2>Otras etapas</h2></div>
-  <div class="grid grid-3">
-    ${extra.map((st) => `
-      <div class="card kpi">
-        <div class="num ${st === 'RECUPERADO' ? 'num-green' : ''}">${esc(bs[st] ?? 0)}</div>
-        <div class="lbl">${st.charAt(0) + st.slice(1).toLowerCase()}</div>
-      </div>`).join('')}
-  </div>
-
-  <div class="section-title"><h2>Timeline completo (últimos movimientos)</h2></div>
-  <div class="card">
-    <div class="feed">
-      ${(((ST.crm || {}).recentMoves || [])).map((ev) => `
-        <div class="feed-item">
-          <span class="t">${timeAgo(ev.at)}</span>
-          <span class="msg">${eventIcon(ev.type)} <b>${esc(ev.lead || '')}</b> — ${esc(ev.title)}${ev.detail ? ` <span class="muted">· ${esc(ev.detail)}</span>` : ''}</span>
-        </div>`).join('') || '<div class="kb-empty">Sin movimientos todavía</div>'}
-    </div>
-  </div>
-
-  <p class="muted" style="margin-top:14px;font-size:12.5px">🤖 El agente cataloga cada respuesta: interés → <b>CALIENTE</b>, sin interés → <b>RECHAZADO</b> (suprimido ${'90'} días), aperturas repetidas → reenvío con <b>otro enfoque</b> o <b>otra promoción</b>.</p>`;
-}
-
-// ═══════════════ VISTA: AGENTES ═══════════════
-function viewAgentes() {
-  if (!connected()) return setupGuide('El agente vive en la VM — conéctate para ver sus decisiones');
-  if (!ST) return emptyState('Sin telemetría del agente todavía.', 'El agente se ejecuta cada ~90 s dentro de la VM: clasifica respuestas, cataloga leads y guarda el ecosistema.');
-
-  const a = ST.agent || {};
-  return `
-  <div class="grid grid-kpi">
-    <div class="card kpi">
-      <h3>Estado</h3>
-      <div class="num ${a.enabled ? 'num-green' : 'num-red'}">${a.enabled ? 'ACTIVO' : 'APAGADO'}</div>
-      <div class="lbl">Autonomía: ${esc(a.autonomy || '—')}</div>
-      <div class="sub">OBSERVE = solo observa · ASSIST = sugiere · AUTO = actúa y reporta</div>
-    </div>
-    <div class="card kpi">
-      <h3>Clasificación IA</h3>
-      <div class="num num-red">${esc(((ST.kpi || {}).byTemp || {}).HOT ?? 0)}</div>
-      <div class="lbl">leads calientes detectados</div>
-      <div class="sub">🌬️ ${esc(((ST.kpi || {}).byTemp || {}).WARM ?? 0)} tibios · ❄️ ${esc(((ST.kpi || {}).byTemp || {}).COLD ?? 0)} fríos</div>
-    </div>
-    <div class="card kpi">
-      <h3>Bandeja por clasificar</h3>
-      <div class="num num-amber">${esc(((ST.kpi || {}).inboxPending ?? 0))}</div>
-      <div class="lbl">mensajes en cola</div>
-      <div class="sub">el agente los revisa automáticamente</div>
-    </div>
-  </div>
-
-  <div class="section-title"><h2>Diario de decisiones del agente</h2></div>
-  <div class="card">
-    <div class="feed">
-      ${((a.events || [])).map((ev) => `
-        <div class="feed-item">
-          <span class="t">${timeAgo(ev.at)}</span>
-          <span class="msg"><span class="lvl lvl-${esc(ev.level)}">${esc(ev.level)}</span>${esc(ev.message)}</span>
-        </div>`).join('') || '<div class="kb-empty">Sin eventos todavía — el agente escribirá aquí cada decisión</div>'}
-    </div>
-  </div>`;
-}
-
-// ═══════════════ VISTA: BUZONES ═══════════════
-function viewBuzones() {
-  if (!connected()) return setupGuide('Da de alta tus buzones desde aquí o desde el panel de la VM');
-  const mbs = ST ? ST.mailboxes || [] : [];
-  return `
-  <div class="section-title"><h2>Buzones de envío (en la VM)</h2><span class="badge badge-dark">${mbs.length} buzones</span></div>
-  <div class="card">
-    ${mbs.length ? mbs.map((m) => `
-      <div class="mb-row">
-        <div style="min-width:170px">
-          <div class="mb-email">${esc(m.email)}</div>
-          <div class="mb-meta">${esc(m.displayName || '')} · ${esc(m.provider)}</div>
-        </div>
-        <span class="badge ${m.status === 'ACTIVE' ? 'badge-green' : m.status === 'ERROR' ? 'badge-red' : 'badge-amber'}">${esc(m.status)}</span>
-        ${m.verified ? '' : '<span class="badge badge-red">sin verificar</span>'}
-        ${m.penaltyUntil ? '<span class="badge badge-amber">penalizado 48h</span>' : ''}
-        <div class="mb-progress">
-          <div class="bar"><div class="bar-fill" style="width:${m.campaignDailyLimit ? Math.min(100, Math.round((m.sentCampaignToday / m.campaignDailyLimit) * 100)) : 0}%"></div></div>
-          <span>campaña ${m.sentCampaignToday}/${m.campaignDailyLimit} · warmup ${m.sentWarmupToday}/${m.warmupTarget}</span>
-        </div>
-      </div>
-      ${m.lastError ? `<div class="mb-meta" style="padding:0 6px 8px;color:var(--red)">⚠️ ${esc(m.lastError)}</div>` : ''}
-    `).join('') : '<div class="kb-empty">Aún no hay buzones. Usa el editor de abajo para darlos de alta sin tocar la VM.</div>'}
-  </div>
-
-  <div class="section-title"><h2>Alta de buzones vía mailboxes.json</h2></div>
-  <div class="card">
-    <p class="muted" style="margin-bottom:12px;font-size:12.5px">Pega un array JSON con tus buzones. La VM los detectará y los dará de alta automáticamente. Ejemplo:
-    <span class="mono">[{"email":"tu@dominio.com","displayName":"Eddy","smtpHost":"smtp.gmail.com","smtpPort":465,"smtpUser":"tu@dominio.com","smtpPass":"app-password","imapHost":"imap.gmail.com","imapPort":993,"imapUser":"tu@dominio.com","imapPass":"app-password","campaignDailyLimit":20,"verified":true}]</span></p>
-    <textarea id="mbxJson" placeholder='[{"email":"…", "smtpHost":"…", …}]'></textarea>
-    <div style="display:flex;gap:10px;margin-top:12px;align-items:center">
-      <button class="btn btn-primary" id="btnSaveMbx">Publicar en la VM</button>
-      <span class="muted" style="font-size:12px">Se escribe en <span class="mono">mailboxes.json</span> del repo de datos</span>
-    </div>
-  </div>`;
-}
-
-async function bindBuzones() {
-  const btn = $('#btnSaveMbx');
-  if (!btn) return;
-  try {
-    const raw = await ghFetch('mailboxes.json', true);
-    if (raw.status === 200 && $('#mbxJson') && !$('#mbxJson').value) $('#mbxJson').value = raw.data;
-  } catch (e) { /* sin archivo */ }
-  btn.addEventListener('click', async () => {
-    const val = $('#mbxJson').value.trim();
-    try {
-      const parsed = JSON.parse(val);
-      if (!Array.isArray(parsed)) throw new Error('Debe ser un array JSON');
-      await ghPut('mailboxes.json', JSON.stringify(parsed, null, 2), 'web: alta/actualización de buzones');
-      toast('mailboxes.json publicado — la VM lo procesará en ~3 min');
-    } catch (err) {
-      toast('JSON inválido: ' + err.message, true);
-    }
-  });
-}
-
-// ═══════════════ VISTA: PROMOCIONES ═══════════════
-function viewPromos() {
-  if (!connected()) return setupGuide('Las promociones se gestionan en el panel de la VM — conéctate para verlas');
-  const cs = ST ? ST.campaigns || [] : [];
-  return `
-  <div class="section-title"><h2>Catálogo de promociones</h2><span class="badge badge-dark">${cs.length} campañas</span></div>
-  ${cs.length ? `<div class="grid grid-3">
-    ${cs.map((c) => `
-      <div class="card">
-        <h3>${esc(c.name)}</h3>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-          <span class="badge ${c.status === 'RUNNING' ? 'badge-green' : c.status === 'PAUSED' ? 'badge-amber' : 'badge-dark'}">${esc(c.status)}</span>
-          <span class="badge badge-dark">${esc(c.steps)} pasos</span>
-        </div>
-        <div class="mb-meta">Firma: <b>${esc(c.fromName)}</b></div>
-        <div class="mb-meta">Objetivo: ${esc(c.dailyTarget)}/día · Leads inscritos: <b>${esc(c.enrollments)}</b></div>
-      </div>`).join('')}
-  </div>` : '<div class="card"><div class="kb-empty">Sin campañas todavía. Crea promociones desde el panel de la VM (Campañas → Nueva) con varios enfoques para que el agente rote.</div></div>'}
-  <p class="muted" style="margin-top:14px;font-size:12.5px">💡 El agente de re-engagement usa el catálogo: si un lead <b>abre</b> sin responder, cambia el <b>enfoque</b>; si interacciona dos veces, le mete <b>otra promoción</b> del catálogo.</p>`;
-}
-
-// ═══════════════ VISTA: CONSOLA ═══════════════
-function viewComandos() {
-  if (!connected()) return setupGuide('La consola envía órdenes a la VM a través del repo de datos');
-  const quick = ['estado', 'cuota', 'agente', 'crm', 'importar', 'pausar', 'reanudar', 'ayuda'];
-  return `
-  <div class="section-title"><h2>Consola remota — ejecuta comandos en la VM</h2>
-    <button class="btn btn-ghost btn-sm" id="btnReloadLog">⟳ leer respuestas</button>
-  </div>
-  <div class="card">
-    <p class="muted" style="font-size:12.5px;margin-bottom:4px">La VM sondea <span class="mono">commands/pending.json</span> cada ~3 minutos, ejecuta y responde en el log de hoy.</p>
-    <div class="chips">
-      ${quick.map((c) => `<button class="btn btn-sm chip-cmd" data-cmd="${c}">${c}</button>`).join('')}
-    </div>
-    <div class="cmd-input-row">
-      <input id="cmdInput" placeholder="comando [argumento…] — p.ej. lead juan@empresa.com">
-      <button class="btn btn-primary" id="btnSendCmd">Enviar</button>
-    </div>
-  </div>
-  <div class="section-title"><h2>Respuestas de hoy</h2></div>
-  <div class="console" id="consoleBox"><div class="line out">— pulsa «leer respuestas» para ver el log —</div></div>`;
-}
-
-async function readCmdLog() {
-  const box = $('#consoleBox');
-  if (!box) return;
-  try {
-    const r = await ghFetch(`commands/log-${todayKey()}.json`, true);
-    if (r.status !== 200) { box.innerHTML = '<div class="line out">sin respuestas hoy todavía</div>'; return; }
-    const entries = JSON.parse(r.data);
-    if (!Array.isArray(entries) || !entries.length) { box.innerHTML = '<div class="line out">sin respuestas hoy todavía</div>'; return; }
-    box.innerHTML = entries.map((e) => `
-      <div class="line cmd-line">$ ${esc(e.cmd)} ${esc((e.args || []).join(' '))} <span class="muted">· ${esc(e.source || 'web')} · ${timeAgo(e.at)}</span></div>
-      <div class="line ${e.ok ? 'out' : 'err'}">${esc(e.output)}</div>`).join('');
-    box.scrollTop = box.scrollHeight;
-  } catch (err) {
-    box.innerHTML = `<div class="line err">error leyendo log: ${esc(err.message)}</div>`;
-  }
-}
-
-async function bindComandos() {
-  const send = async (cmdStr) => {
-    const parts = cmdStr.trim().split(/\s+/);
-    if (!parts[0]) return;
-    const cmd = { id: Date.now().toString(36), cmd: parts[0], args: parts.slice(1), source: 'web', ts: new Date().toISOString() };
-    try {
-      let pending = { commands: [] };
-      const cur = await ghFetch('commands/pending.json', true);
-      if (cur.status === 200) {
-        try { pending = JSON.parse(cur.data); } catch { pending = { commands: [] }; }
-      }
-      pending.commands = (pending.commands || []).concat([cmd]);
-      await ghPut('commands/pending.json', JSON.stringify(pending, null, 2), `web: comando ${cmd.cmd}`);
-      toast(`Comando «${cmd.cmd}» enviado — la VM responderá en ~3 min`);
-      setTimeout(readCmdLog, 1500);
-    } catch (err) {
-      toast('Error enviando comando: ' + err.message, true);
-    }
-  };
-  document.querySelectorAll('.chip-cmd').forEach((b) => b.addEventListener('click', () => send(b.dataset.cmd)));
-  const btn = $('#btnSendCmd');
-  const inp = $('#cmdInput');
-  if (btn && inp) {
-    btn.addEventListener('click', () => send(inp.value));
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(inp.value); });
-  }
-  const reload = $('#btnReloadLog');
-  if (reload) reload.addEventListener('click', readCmdLog);
-}
-
-// ═══════════════ VISTA: IMPORTAR ═══════════════
-function viewImportar() {
-  if (!connected()) return setupGuide('Sube tu CSV de leads y la VM los incorporará al CRM');
-  return `
-  <div class="section-title"><h2>Importar leads desde CSV</h2></div>
-  <div class="card">
-    <div class="dropzone" id="dropzone">
-      <div class="icon">📥</div>
-      <b>Arrastra tu CSV aquí o haz clic para elegirlo</b>
-      <p style="margin-top:6px;font-size:12.5px">Columna <span class="mono">email</span> obligatoria; opcionales: <span class="mono">nombre, empresa, cargo</span>. Detecta separadores , ; y tab.</p>
-      <input type="file" id="fileInput" accept=".csv,text/csv" class="hidden">
-    </div>
-    <div id="csvPreview" style="margin-top:14px"></div>
-  </div>
-  <div class="card" style="margin-top:14px">
-    <h3>Formato de ejemplo</h3>
-    <div class="code-box">email,nombre,empresa,cargo
-ana@startup.io,Ana Ríos,StartupLab,CEO
-luis@corp.com,Luis Vega,Corp SAS,CTO</div>
-  </div>`;
-}
-
-function parseCsvClient(text) {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
-  if (!lines.length) return [];
-  const seps = [',', ';', '\t'];
-  let sep = ',';
-  let best = 0;
-  for (const s of seps) {
-    const n = lines[0].split(s).length;
-    if (n > best) { best = n; sep = s; }
-  }
-  const split = (line) => {
-    const out = []; let cur = ''; let inQ = false;
-    for (const ch of line) {
-      if (ch === '"') inQ = !inQ;
-      else if (ch === sep && !inQ) { out.push(cur.trim()); cur = ''; }
-      else cur += ch;
-    }
-    out.push(cur.trim());
-    return out;
-  };
-  const header = split(lines[0]).map((h) => h.toLowerCase());
-  const idx = {
-    email: header.findIndex((h) => ['email', 'correo', 'e-mail', 'mail'].includes(h)),
-    name: header.findIndex((h) => ['nombre', 'name'].includes(h)),
-    company: header.findIndex((h) => ['empresa', 'company'].includes(h)),
-    position: header.findIndex((h) => ['cargo', 'position', 'titulo', 'title'].includes(h)),
-  };
-  const rows = [];
-  for (let i = idx.email >= 0 ? 1 : 0; i < lines.length; i++) {
-    const cols = split(lines[i]);
-    const email = (idx.email >= 0 ? cols[idx.email] : cols.find((c) => /@/.test(c)) || '').toLowerCase().trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) continue;
-    rows.push({
-      email,
-      ...(idx.name >= 0 && cols[idx.name] ? { name: cols[idx.name] } : {}),
-      ...(idx.company >= 0 && cols[idx.company] ? { company: cols[idx.company] } : {}),
-      ...(idx.position >= 0 && cols[idx.position] ? { position: cols[idx.position] } : {}),
-    });
-  }
-  return rows;
-}
-
-function bindImportar() {
-  const dz = $('#dropzone'), fi = $('#fileInput');
-  if (!dz) return;
-  dz.addEventListener('click', () => fi.click());
-  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('drag'); });
-  dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
-  dz.addEventListener('drop', (e) => { e.preventDefault(); dz.classList.remove('drag'); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); });
-  fi.addEventListener('change', () => { if (fi.files[0]) handleFile(fi.files[0]); });
-
-  async function handleFile(file) {
-    const text = await file.text();
-    const rows = parseCsvClient(text);
-    const prev = $('#csvPreview');
-    if (!rows.length) { prev.innerHTML = '<p class="hint bad">No se encontraron emails válidos en el archivo.</p>'; return; }
-    prev.innerHTML = `
-      <div class="card" style="padding:14px">
-        <b>${rows.length} leads detectados</b> <span class="muted">· muestra:</span>
-        <div class="feed" style="margin-top:8px">
-          ${rows.slice(0, 5).map((r) => `<div class="feed-item"><span class="msg">${esc(r.email)}${r.name ? ` — ${esc(r.name)}` : ''}${r.company ? ` <span class="muted">· ${esc(r.company)}</span>` : ''}</span></div>`).join('')}
-        </div>
-        <button class="btn btn-primary" id="btnPushCsv" style="margin-top:12px">📤 Enviar ${rows.length} leads a la VM</button>
-      </div>`;
-    $('#btnPushCsv').addEventListener('click', async () => {
-      try {
-        const name = `leads-${Date.now()}.csv`;
-        const header = 'email,nombre,empresa,cargo';
-        const body = rows.map((r) => [r.email, r.name || '', r.company || '', r.position || ''].map((v) => (String(v).includes(',') ? `"${v}"` : v)).join(',')).join('\n');
-        await ghPut(`imports/${name}`, header + '\n' + body, `web: importación ${name} (${rows.length} leads)`);
-        toast(`${rows.length} leads enviados — la VM los importará en ~3 min y te avisará por Telegram`);
-        prev.innerHTML = '<p class="hint ok">✅ Archivo entregado a la VM. Verás los resultados en la consola y en Telegram.</p>';
-      } catch (err) {
-        toast('Error subiendo CSV: ' + err.message, true);
-      }
-    });
-  }
-}
-
-// ═══════════════ VISTA: CONFIGURACIÓN ═══════════════
-function viewConfig() {
-  const INSTALL_CMD = `ssh alicelabs-free 'curl -fsSL https://raw.githubusercontent.com/eddyflores100-lang/alicemail/main/deploy/install.sh | bash'`;
-  return `
-  <div class="section-title"><h2>Conexión del dashboard</h2>
-    <button class="btn btn-sm" id="btnOpenConn">Editar conexión</button>
-  </div>
-  <div class="grid grid-3">
-    <div class="card kpi"><h3>Repositorio de datos</h3><div class="num mono" style="font-size:15px">${esc(LS.repo || '—')}</div><div class="sub">bus de estado, comandos e importaciones</div></div>
-    <div class="card kpi"><h3>Token</h3><div class="num" style="font-size:16px">${LS.token ? '✅ configurado' : '❌ falta'}</div><div class="sub">se guarda solo en tu navegador</div></div>
-    <div class="card kpi"><h3>Refresco</h3><div class="num" style="font-size:16px">${LS.interval}s</div><div class="sub">polling de state.json</div></div>
-  </div>
-  ${ST && ST.sync ? `<div class="card" style="margin-top:14px"><h3>Telemetría del puente</h3>
-    <div class="mb-meta">Último push: <b>${timeAgo(ST.sync.lastPush)}</b> · Último sondeo: <b>${timeAgo(ST.sync.lastPoll)}</b></div>
-    <div class="mb-meta">Comandos ejecutados: ${esc(ST.sync.commandsProcessed ?? 0)} · Importaciones: ${esc(ST.sync.importsProcessed ?? 0)} · Emails enmascarados: ${ST.sync.maskEmails ? 'sí' : 'no'}</div>
-    ${ST.sync.lastError ? `<div class="mb-meta" style="color:var(--red)">⚠️ ${esc(ST.sync.lastError)}</div>` : ''}
-  </div>` : ''}
-
-  <div class="section-title"><h2>Puesta en marcha del ecosistema</h2></div>
-  <div class="card">
-    <div class="steps">
-      <div class="step"><div class="n">1</div><div class="body">
-        <b>Instalar el cerebro en la VM Oracle</b>
-        <p>Dentro de tu VM (ssh alicelabs-free), una sola línea instala Docker, clona el repo y levanta el motor:</p>
-        <div class="code-box"><button class="copy" data-copy="ssh alicelabs-free">copiar prefijo</button>ssh alicelabs-free
-curl -fsSL https://raw.githubusercontent.com/eddyflores100-lang/alicemail/main/deploy/install.sh | bash</div>
-      </div></div>
-      <div class="step"><div class="n">2</div><div class="body">
-        <b>Token GitHub para la VM</b>
-        <p>Crea un token fine-grained (Settings → Developer settings → Fine-grained tokens) con acceso <b>solo a <span class="mono">alice-data</span></b> y permiso <b>Contents: Read and write</b>. Edita <span class="mono">~/alicemail/.env</span> en la VM:</p>
-        <div class="code-box">GH_SYNC_TOKEN=github_pat_xxxx
-GH_DATA_REPO=eddyflores100-lang/alice-data</div>
-        <p>Reinicia: <span class="mono">cd ~/alicemail &amp;&amp; sudo docker compose up -d</span></p>
-      </div></div>
-      <div class="step"><div class="n">3</div><div class="body">
-        <b>Telegram (avisos en tu móvil)</b>
-        <p>1) Habla con <span class="mono">@BotFather</span> → <span class="mono">/newbot</span> → guarda el token. 2) Manda un mensaje a tu bot y consulta tu chat id con <span class="mono">@userinfobot</span>. 3) En el panel de la VM (Ajustes → Notificaciones) pega token y chat, y pulsa prueba.</p>
-      </div></div>
-      <div class="step"><div class="n">4</div><div class="body">
-        <b>Buzones</b>
-        <p>Dalos de alta desde <b>📮 Buzones</b> aquí mismo (mailboxes.json) o en el panel de la VM. Para Gmail/Workspace usa una <b>contraseña de aplicación</b> (no la normal). 10 buzones × 20/día = 200 correos/día.</p>
-      </div></div>
-      <div class="step"><div class="n">5</div><div class="body">
-        <b>Alimentar el ecosistema</b>
-        <p>Desde <b>📥 Importar</b> sube tus CSV (TechDigital u otras fuentes). El agente clasifica, cataloga, calienta y decide. Tú solo miras el dashboard y recibes Telegram.</p>
-      </div></div>
-    </div>
-  </div>
-
-  <div class="section-title"><h2>Seguridad</h2></div>
-  <div class="card">
-    <p class="muted" style="font-size:13px">• La VM <b>no abre ningún puerto</b>: todo el tráfico hacia GitHub es saliente (HTTPS).<br>
-    • El token del dashboard vive solo en tu navegador (localStorage) y debería tener permisos <b>solo</b> sobre <span class="mono">alice-data</span>.<br>
-    • Los emails aparecen <b>enmascarados</b> (a***@dominio.com) en el estado publicado.<br>
-    • Si el token de este chat se ha compartido, rotaciónalo: GitHub → Settings → Developer settings → regenera, y actualiza .env en la VM.</p>
-  </div>`;
-}
-
-function bindConfig() {
-  const btn = $('#btnOpenConn');
-  if (btn) btn.addEventListener('click', () => openConnModal());
-  document.querySelectorAll('.code-box .copy').forEach((c) => {
-    c.addEventListener('click', () => {
-      const txt = c.parentElement.textContent.replace(/^copiar prefijo/, '').replace(/copiar prefijo/, '').trim();
-      navigator.clipboard.writeText(txt).then(() => toast('Copiado al portapapeles'));
-    });
-  });
-}
-
-// ═══════════════ Estados vacíos ═══════════════
-function setupGuide(msg) {
-  return `
-  <div class="empty-state">
-    <div class="big">🛰️</div>
-    <h2 style="margin-bottom:8px">${esc(msg)}</h2>
-    <p style="max-width:520px;margin:0 auto 18px">Configura el repositorio de datos (<span class="mono">eddyflores100-lang/alice-data</span>) y un token de GitHub. Todo se guarda únicamente en tu navegador.</p>
-    <button class="btn btn-primary" id="btnWizard">Conectar ahora</button>
-  </div>`;
-}
-
-function emptyState(title, sub) {
-  return `<div class="empty-state"><div class="big">📡</div><h2 style="margin-bottom:8px">${esc(title)}</h2><p style="max-width:480px;margin:0 auto">${esc(sub)}</p>
-  <p style="margin-top:16px"><a class="btn" href="#/config">Ir a Configuración</a></p></div>`;
-}
-
-function bindEmptyWizard() {
-  const b = $('#btnWizard');
-  if (b) b.addEventListener('click', () => openConnModal());
-}
-
-// ═══════════════ Modal conexión ═══════════════
-function openConnModal() {
-  $('#cfgRepo').value = LS.repo || 'eddyflores100-lang/alice-data';
-  $('#cfgToken').value = LS.token || '';
-  $('#cfgInterval').value = String(LS.interval || 45);
-  $('#cfgTestResult').textContent = '';
-  $('#cfgTestResult').className = 'hint';
-  $('#modalConn').classList.remove('hidden');
-}
-
-async function saveConn() {
-  const repo = $('#cfgRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '');
-  const token = $('#cfgToken').value.trim();
-  if (!repo.includes('/')) { $('#cfgTestResult').textContent = 'El repo debe tener formato owner/name'; $('#cfgTestResult').className = 'hint bad'; return; }
-  if (!token) { $('#cfgTestResult').textContent = 'Pega un token de GitHub'; $('#cfgTestResult').className = 'hint bad'; return; }
-  const btn = $('#cfgSave');
-  btn.disabled = true;
-  btn.textContent = 'Probando…';
-  try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/contents/state.json?ref=main&t=${Date.now()}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-    });
-    if (res.status === 200 || res.status === 404) {
-      LS.repo = repo;
-      LS.token = token;
-      LS.interval = parseInt($('#cfgInterval').value, 10) || 45;
-      $('#modalConn').classList.add('hidden');
-      setConnOk(true);
-      startPolling();
-      refreshState(true);
-      toast(res.status === 200 ? 'Conectado — estado encontrado' : 'Conectado — la VM aún no ha publicado estado');
-    } else if (res.status === 401) {
-      $('#cfgTestResult').textContent = 'Token inválido o expirado'; $('#cfgTestResult').className = 'hint bad';
-    } else if (res.status === 403 || res.status === 404) {
-      $('#cfgTestResult').textContent = 'El token no tiene acceso a ese repo (permite Contents: Read/Write en alice-data)'; $('#cfgTestResult').className = 'hint bad';
-    }
-  } catch (err) {
-    $('#cfgTestResult').textContent = 'Error de red: ' + err.message;
-    $('#cfgTestResult').className = 'hint bad';
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Conectar';
-  }
-}
-
-// ═══════════════ Bind por vista ═══════════════
-function bindView() {
-  if (currentView === 'buzones') bindBuzones();
-  if (currentView === 'comandos') bindComandos();
-  if (currentView === 'importar') bindImportar();
-  if (currentView === 'config') bindConfig();
-  const w = $('#btnWizard');
-  if (w) bindEmptyWizard();
-}
-
-// ═══════════════ Boot ═══════════════
-function boot() {
-  window.addEventListener('hashchange', route);
-  $('#hamburger').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
-  $('#btnRefresh').addEventListener('click', () => refreshState(true));
-  $('#connPill').addEventListener('click', () => openConnModal());
-  $('#cfgSave').addEventListener('click', saveConn);
-  $('#cfgCancel').addEventListener('click', () => $('#modalConn').classList.add('hidden'));
-  $('#modalConn').addEventListener('click', (e) => { if (e.target === $('#modalConn')) $('#modalConn').classList.add('hidden'); });
-  route();
-  if (connected()) {
-    setConnOk(true);
-    refreshState(false);
-  } else {
-    render();
-  }
-  startPolling();
-}
-
-boot();
+function audiences(){return head('AUDIENCIAS','Tus contactos, con contexto.','Importa CSV, organiza listas y revisa la evidencia antes de preparar una campaña.',btn('＋ Importar CSV','import','primary'))+
+ '<div class="notice"><strong>Regla de entrada:</strong> se aceptan para revisión únicamente filas con permission_status=granted, permission_source y permission_date. Las demás quedan rechazadas. La importación no envía mensajes.</div>'+
+ '<div class="card"><div class="toolbar" style="padding:16px 16px 0"><div class="search"><input id="contactSearch" placeholder="Buscar por nombre, empresa o email"></div><span class="tag green">'+data.contacts.filter(eligible).length+' con permiso documentado</span></div><div class="table-wrap"><table class="table"><thead><tr><th>Contacto</th><th>Empresa</th><th>Origen del permiso</th><th>Estado</th><th>Lista</th></tr></thead><tbody id="contactsBody">'+contactRows(data.contacts)+'</tbody></table></div></div>'}
+function contactRows(rows){return rows.length?rows.map(c=>'<tr><td><div class="person"><span class="avatar">'+esc((c.first_name||c.email).slice(0,1).toUpperCase())+'</span><div><b>'+esc(contactName(c))+'</b><div class="muted">'+esc(c.email)+'</div></div></div></td><td>'+esc(c.company||'—')+'</td><td>'+esc(c.permission_source||'Sin evidencia')+'<div class="muted">'+fmtDate(c.permission_date)+'</div></td><td><span class="tag '+(eligible(c)?'green':'red')+'">'+(eligible(c)?'Elegible':'No enviar')+'</span></td><td>'+esc(c.list||'General')+'</td></tr>').join(''):'<tr><td colspan="5"><div class="empty"><b>No hay contactos todavía</b>Importa un CSV con evidencia de permiso para empezar.</div></td></tr>'}
+function senders(){return head('CUENTAS DE ENVÍO','Conecta tus canales.','Registra remitentes verificados y utiliza proveedores cuyas condiciones permitan el uso previsto.',btn('＋ Añadir remitente','add-sender','primary'))+
+ '<div class="notice"><strong>Seguridad:</strong> esta vista de demostración no recoge contraseñas ni claves API. Las credenciales reales deben guardarse como secretos en Cloudflare, nunca en el navegador. No uses una cuenta personal sin verificar ni listas sin permiso.</div>'+
+ '<div class="grid two-col">'+(data.senders.map(s=>'<div class="card sender-card"><div class="provider-logo">'+esc(s.provider.slice(0,1).toUpperCase())+'</div><div><h4>'+esc(s.name)+'</h4><p>'+esc(s.email)+' · '+esc(s.provider)+'</p></div><span class="tag amber">Pendiente</span></div>').join('')||'<div class="card empty"><b>Aún no hay remitentes registrados</b>Agrega la identidad que usarás en las campañas. La conexión técnica llegará en el backend seguro.</div>')+'</div>'+
+ '<div class="card panel" style="margin-top:16px"><h3>Antes de conectar</h3><p>Confirma dominio y remitente, configura SPF, DKIM y DMARC, revisa los límites y la política del proveedor, y activa el proceso de baja y supresión.</p><div class="grid two-col"><div><span class="tag green">SPF / DKIM / DMARC</span><p>Autenticación del dominio.</p></div><div><span class="tag blue">Webhooks firmados</span><p>Rebotes, quejas, bajas y respuestas.</p></div></div></div>'}
+function studio(){const designs=data.designs;return head('STUDIO','Diseña experiencias que se sienten tuyas.','Crea versiones de emails y páginas de destino, y revisa la vista previa antes de usarlas.',btn('＋ Nuevo diseño','new-design','primary'))+
+ '<div class="grid two-col">'+(designs.map(d=>'<div class="card campaign-card"><div class="campaign-meta"><span class="tag '+(d.kind==='email'?'blue':'green')+'">'+(d.kind==='email'?'EMAIL':'LANDING PAGE')+'</span><span class="tag">v'+d.version+'</span></div><h3>'+esc(d.name)+'</h3><p>Actualizado '+fmtDate(d.updated)+'</p>'+btn('Editar diseño','edit-design:'+d.id,'small')+'</div>').join('')||'<div class="card empty"><b>Tu biblioteca creativa está vacía</b>Empieza con una plantilla de email o una landing page.</div>')+'</div>'+
+ '<div class="card panel" style="margin-top:16px"><h3>Biblioteca de bloques</h3><p>Encabezado, texto, imagen, botón, beneficios, testimonios verificables, pie legal y enlace para darse de baja. Evita promesas no demostrables y enlaces engañosos.</p></div>'}
+function campaigns(){return head('CAMPAÑAS','De la idea a una campaña revisada.','Cada campaña combina audiencia, remitente, diseño y objetivo. El envío permanece desactivado en esta demo.',btn('＋ Crear campaña','new-campaign','primary'))+
+ '<div class="notice"><strong>Control de salida:</strong> crear o aprobar un borrador no envía nada. La activación real requerirá revisión humana, proveedor habilitado, remitente verificado, permiso vigente y comprobación de supresión justo antes del envío.</div>'+
+ '<div class="grid two-col">'+(data.campaigns.map(c=>'<div class="card campaign-card"><div class="campaign-meta"><span class="tag '+(c.status==='Borrador'?'amber':'blue')+'">'+esc(c.status)+'</span><span class="tag">'+fmtDate(c.updated)+'</span></div><h3>'+esc(c.name)+'</h3><p>'+esc(c.goal||'Sin objetivo definido')+'</p><div class="campaign-meta"><span class="tag">'+esc(c.audience||'Sin audiencia')+'</span><span class="tag">'+esc(c.sender||'Sin remitente')+'</span></div>'+btn('Ver / editar','edit-campaign:'+c.id,'small')+'</div>').join('')||'<div class="card empty"><b>No has creado campañas</b>Prepara un borrador para organizar el trabajo.</div>')+'</div>'}
+function crm(){return head('CRM','Las conversaciones continúan aquí.','Registra oportunidades, resultados y la próxima acción para cada contacto.',btn('＋ Nueva oportunidad','new-opportunity','primary'))+
+ '<div class="grid stats">'+stat('Oportunidades',data.opportunities.length,'En seguimiento','▦')+stat('Ganadas',data.opportunities.filter(o=>o.stage==='ganado').length,'Registradas','✓')+stat('Revisitas abiertas',data.tasks.filter(t=>t.status==='open').length,'Pendientes','↻')+stat('Contactos',data.contacts.length,'En audiencia','◎')+'</div>'+
+ '<div class="card"><div class="card-head"><div><h3>Oportunidades y revisitas</h3><p>El historial debe reflejar resultados reales, no aperturas estimadas.</p></div></div><div class="table-wrap"><table class="table"><thead><tr><th>Contacto</th><th>Oportunidad</th><th>Etapa</th><th>Próxima revisita</th><th>Acción</th></tr></thead><tbody>'+(data.opportunities.map(o=>'<tr><td><b>'+esc(o.contact)+'</b></td><td>'+esc(o.title)+'</td><td><span class="tag blue">'+esc(o.stage)+'</span></td><td>'+fmtDate(o.revisit)+'</td><td>'+btn('Actualizar','stage:'+o.id,'small')+'</td></tr>').join('')||'<tr><td colspan="5"><div class="empty">Todavía no hay oportunidades. Crea una para comenzar el seguimiento.</div></td></tr>')+'</tbody></table></div></div>'+
+ '<div class="card" style="margin-top:16px"><div class="card-head"><div><h3>Agenda de revisitas</h3><p>Próximas acciones programadas</p></div></div><div class="card-body">'+(data.tasks.map(t=>'<div class="activity"><span class="activity-icon">↻</span><div><b>'+esc(t.title)+'</b><small>'+esc(t.contact)+' · '+fmtDate(t.due_at)+'</small></div><span class="tag '+(t.status==='open'?'amber':'green')+'" style="margin-left:auto">'+esc(t.status)+'</span></div>').join('')||'<div class="empty">Sin tareas programadas.</div>')+'</div></div>'}
+function agents(){const cards=[['Planner de campañas','Organiza objetivo, audiencia, contenido y secuencia.','Propone un plan sin activar envíos.'],['Analista de audiencia','Detecta duplicados, campos incompletos y segmentos.','Solo analiza datos del espacio autorizado.'],['Asistente creativo','Propone asuntos, contenido y bloques de diseño.','No publica ni envía automáticamente.'],['Revisor de cumplimiento','Comprueba permiso, baja, autenticación y políticas.','Puede bloquear una campaña con alertas.'],['Analista de resultados','Resume respuestas y resultados confirmados.','No confunde aperturas con conversiones.'],['Asistente CRM','Sugiere tareas y fechas de revisita.','Requiere confirmación para modificar el CRM.']];
+ return head('AGENTES','Un equipo de apoyo, con límites claros.','Agentes especializados que analizan y proponen; las acciones externas siempre necesitan aprobación.', '')+
+ '<div class="notice"><strong>Estado:</strong> los agentes de esta interfaz son una maqueta funcional de flujo. No hay modelos conectados ni ejecución autónoma de acciones externas todavía.</div>'+
+ '<div class="grid two-col">'+cards.map((c,i)=>'<div class="card agent-card"><div class="agent-mark">✧</div><div><h4>'+c[0]+'</h4><p>'+c[1]+'</p><p>'+c[2]+'</p><span class="tag blue">Propuesta solamente</span></div></div>').join('')+'</div>'+
+ '<div class="card panel" style="margin-top:16px"><h3>Principio de operación</h3><p>Los agentes pueden analizar datos permitidos, crear borradores, preparar previews y sugerir tareas. No pueden importar listas externas sin autorización, ignorar bajas, sortear límites de proveedores ni iniciar campañas sin aprobación.</p></div>'}
+function reports(){const sent=data.campaigns.length;return head('RESULTADOS','Mide lo que realmente importa.','Atribución basada en respuestas, oportunidades y conversiones registradas.', '')+
+ '<div class="notice">Todavía no existen métricas de campañas reales: el sistema no ha enviado mensajes. No se muestran aperturas, clics ni conversiones inventadas.</div>'+
+ '<div class="grid stats">'+stat('Campañas creadas',sent,'Borradores locales','◉')+stat('Respuestas registradas','0','Sin proveedor conectado','↩')+stat('Oportunidades ganadas',data.opportunities.filter(o=>o.stage==='ganado').length,'CRM','✓')+stat('Tasa de conversión','—','Se calculará con datos reales','%')+'</div>'+
+ '<div class="card panel"><h3>Qué medirá AliceMail</h3><p>Entregas confirmadas, rebotes, quejas, bajas, respuestas, reuniones, oportunidades calificadas, propuestas, ventas y revisitas completadas. Cada indicador tendrá fuente y fecha.</p></div>'}
+function render(){save();const pages={overview:['Resumen',overview],audiences:['Audiencias',audiences],senders:['Cuentas de envío',senders],studio:['Studio',studio],campaigns:['Campañas',campaigns],crm:['CRM y revisitas',crm],agents:['Agentes',agents],reports:['Resultados',reports]};const p=pages[route]||pages.overview;setPage(p[0],p[1]());}
+function showModal(title,body,submit){const root=$('#pageContent');const modal=document.createElement('div');modal.className='card panel';modal.style.cssText='position:fixed;z-index:40;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(620px,calc(100vw - 28px));max-height:85vh;overflow:auto;box-shadow:0 30px 100px #10223855';modal.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px"><h3>'+title+'</h3><button class="btn small" data-action="close-modal">Cerrar ×</button></div>'+body+'<div class="actions" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-action="close-modal">Cancelar</button><button class="btn primary" data-action="'+submit+'">Guardar borrador</button></div>';const shade=document.createElement('div');shade.id='modalShade';shade.style.cssText='position:fixed;inset:0;background:#101a2a66;z-index:39';document.body.append(shade,modal)}
+function closeModal(){$('#modalShade')?.remove();$$('.app-shell~.card.panel').forEach(x=>x.remove());$$('body>.card.panel').forEach(x=>x.remove())}
+function openImport(){showModal('Importar una audiencia','<div class="notice">CSV requerido: email, permission_status, permission_source, permission_date. Usa permission_status=granted solo cuando exista evidencia verificable de autorización.</div><div class="dropzone" id="dropCsv"><div class="drop-icon">↑</div><b>Selecciona tu archivo CSV</b><p>El archivo se procesa en esta sesión del navegador; no se sube.</p><button type="button" class="btn small" data-action="pick-csv">Elegir archivo</button></div><div id="csvPreview" style="margin-top:12px"></div><div class="form-field" style="margin-top:12px"><label>Nombre de la lista</label><input id="listName" placeholder="Ej. Clientes con permiso"></div>','import-save')}
+function parseCSV(text){const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());if(!lines.length)return {accepted:[],rejected:[]};const parseLine=line=>{let out=[],v='',q=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'&&line[i+1]==='"'&&q){v+='"';i++}else if(c==='"')q=!q;else if(c===','&&!q){out.push(v);v=''}else v+=c}out.push(v);return out};const headers=parseLine(lines[0]).map(x=>x.trim().toLowerCase());const at=k=>headers.indexOf(k);if(at('email')<0)throw Error('Falta la columna email.');const accepted=[],rejected=[],seen=new Set();lines.slice(1).forEach((line,i)=>{const row=parseLine(line),get=k=>at(k)<0?'':(row[at(k)]||'').trim(),email=get('email').toLowerCase();let reason='';if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))reason='Email inválido';else if(seen.has(email))reason='Duplicado en el archivo';else if(get('permission_status').toLowerCase()!=='granted'||!get('permission_source')||!get('permission_date'))reason='Falta evidencia de permiso';seen.add(email);const item={id:id(),email,first_name:get('first_name'),last_name:get('last_name'),company:get('company'),job_title:get('job_title'),permission_status:get('permission_status').toLowerCase(),permission_source:get('permission_source'),permission_date:get('permission_date'),list:$('#listName')?.value||'General',suppressed:false};(reason?rejected:accepted).push({...item,row:i+2,reason})});return {accepted,rejected}}
+document.addEventListener('click',e=>{const a=e.target.closest('[data-action]');if(!a)return;const act=a.dataset.action;
+ if(act==='import'||act==='pick-csv'){if(act==='import')openImport();else $('#csvFile').click()}
+ else if(act==='close-modal')closeModal();
+ else if(act==='import-save'){const name=$('#listName')?.value.trim()||'Audiencia importada';const newContacts=csvRows.accepted||[];if(!newContacts.length){toast('No hay filas elegibles para importar.');return}newContacts.forEach(c=>{c.list=name;data.contacts.push(c)});data.lists.push({id:id(),name,count:newContacts.length});data.events.unshift({text:'Importaste '+newContacts.length+' contactos elegibles',time:new Date().toISOString()});save();csvRows=[];closeModal();route='audiences';render();toast('Audiencia importada en esta sesión.')}
+ else if(act==='add-sender'){showModal('Registrar remitente','<div class="form-grid"><div class="form-field"><label>Nombre visible</label><input id="senderName" placeholder="AliceLabs"></div><div class="form-field"><label>Proveedor</label><select id="senderProvider"><option>Proveedor de campañas</option><option>Resend (transaccional, verificar uso)</option><option>Mailgun (verificar plan y política)</option><option>Postmark (transaccional)</option><option>Otro proveedor</option></select></div><div class="form-field full"><label>Email remitente</label><input id="senderEmail" type="email" placeholder="hola@tudominio.com"></div></div><p class="muted">Solo se registra la identidad. No se almacena contraseña ni API key.</p>','sender-save')}
+ else if(act==='sender-save'){const name=$('#senderName').value.trim(),email=$('#senderEmail').value.trim();if(!name||!email.includes('@')){toast('Completa nombre y email válido.');return}data.senders.push({id:id(),name,email,provider:$('#senderProvider').value});closeModal();render();toast('Remitente guardado como pendiente.')}
+ else if(act==='new-design'){showModal('Nuevo diseño','<div class="form-grid"><div class="form-field"><label>Nombre del diseño</label><input id="designName" placeholder="Bienvenida AliceLabs"></div><div class="form-field"><label>Tipo</label><select id="designKind"><option value="email">Email</option><option value="landing_page">Landing page</option></select></div></div>','design-create')}
+ else if(act==='design-create'){const name=$('#designName').value.trim();if(!name){toast('Escribe un nombre.');return}const d={id:id(),name,kind:$('#designKind').value,version:1,updated:new Date().toISOString(),html:'<!doctype html><html><body style="font-family:Arial,sans-serif;padding:32px;color:#172a3b"><h1>Hola, {{first_name}}</h1><p>Escribe aquí tu contenido.</p><p><a href="{{unsubscribe_url}}">Darme de baja</a></p></body></html>'};data.designs.push(d);closeModal();selectedDesign=d.id;route='studio';render();editDesign(d.id)}
+ else if(act.startsWith('edit-design:'))editDesign(act.split(':')[1]);
+ else if(act==='design-save'){const d=data.designs.find(x=>x.id===selectedDesign);if(d){d.html=$('#designHtml').value;d.updated=new Date().toISOString();d.version++;save();toast('Nueva versión guardada.');previewDesign()} }
+ else if(act==='new-campaign'){showModal('Preparar campaña','<div class="form-grid"><div class="form-field full"><label>Nombre de la campaña</label><input id="campaignName" placeholder="Seguimiento clientes Q1"></div><div class="form-field"><label>Audiencia</label><select id="campaignAudience"><option value="">Seleccionar</option>'+data.lists.map(l=>'<option>'+esc(l.name)+'</option>').join('')+'</select></div><div class="form-field"><label>Remitente</label><select id="campaignSender"><option value="">Seleccionar</option>'+data.senders.map(s=>'<option>'+esc(s.email)+'</option>').join('')+'</select></div><div class="form-field"><label>Diseño de email</label><select id="campaignEmail"><option value="">Seleccionar</option>'+data.designs.filter(d=>d.kind==='email').map(d=>'<option value="'+d.id+'">'+esc(d.name)+'</option>').join('')+'</select></div><div class="form-field"><label>Landing page</label><select id="campaignLanding"><option value="">Opcional</option>'+data.designs.filter(d=>d.kind==='landing_page').map(d=>'<option value="'+d.id+'">'+esc(d.name)+'</option>').join('')+'</select></div><div class="form-field full"><label>Objetivo / contexto</label><textarea id="campaignGoal" placeholder="Qué valor aporta, para quién y qué respuesta esperamos"></textarea></div></div>','campaign-save')}
+ else if(act==='campaign-save'){const name=$('#campaignName').value.trim();if(!name){toast('Pon un nombre a la campaña.');return}data.campaigns.push({id:id(),name,audience:$('#campaignAudience').value,sender:$('#campaignSender').value,emailDesign:$('#campaignEmail').value,landingDesign:$('#campaignLanding').value,goal:$('#campaignGoal').value,status:'Borrador',updated:new Date().toISOString()});closeModal();route='campaigns';render();toast('Borrador creado. No se ha enviado ningún correo.')}
+ else if(act==='new-opportunity'){showModal('Nueva oportunidad CRM','<div class="form-grid"><div class="form-field"><label>Contacto</label><select id="oppContact">'+data.contacts.map(c=>'<option>'+esc(c.email)+'</option>').join('')+'</select></div><div class="form-field"><label>Etapa</label><select id="oppStage"><option>nuevo</option><option>contactado</option><option>calificado</option><option>propuesta</option><option>ganado</option><option>nutrir</option></select></div><div class="form-field full"><label>Oportunidad</label><input id="oppTitle" placeholder="Servicio / proyecto"></div><div class="form-field"><label>Próxima revisita</label><input id="oppDate" type="date"></div><div class="form-field"><label>Próxima tarea</label><input id="oppTask" placeholder="Enviar propuesta revisada"></div></div>','opp-save')}
+ else if(act==='opp-save'){const contact=$('#oppContact').value,title=$('#oppTitle').value.trim();if(!contact||!title){toast('Selecciona contacto y oportunidad.');return}const revisit=$('#oppDate').value;data.opportunities.push({id:id(),contact,title,stage:$('#oppStage').value,revisit});if(revisit)data.tasks.push({id:id(),contact,title:$('#oppTask').value||'Revisar oportunidad',due_at:revisit,status:'open'});closeModal();render();toast('Oportunidad guardada.')}
+ else if(act.startsWith('stage:')){const o=data.opportunities.find(x=>x.id===act.split(':')[1]);if(!o)return;const stages=['nuevo','contactado','calificado','propuesta','ganado','nutrir'];o.stage=stages[(stages.indexOf(o.stage)+1)%stages.length];save();render();toast('Etapa actualizada.')}
+ else if(act==='new-campaign'){route='campaigns';render()}
+});
+function editDesign(idv){selectedDesign=idv;const d=data.designs.find(x=>x.id===idv);if(!d)return;setPage('Studio','<div class="page-head"><div><div class="eyebrow">STUDIO / '+(d.kind==='email'?'EMAIL':'LANDING')+'</div><h1>'+esc(d.name)+'</h1><p>Versionado de contenido y previsualización segura.</p></div><div class="actions">'+btn('Guardar versión','design-save','primary')+btn('Volver','back-studio')+'</div></div><div class="notice">El preview se ejecuta en un iframe aislado. El enlace de baja es obligatorio antes de usar una plantilla en producción.</div><div class="grid two-col"><div class="card panel"><h3>Editor HTML</h3><textarea class="editor" id="designHtml">'+esc(d.html)+'</textarea><p class="muted">Variables disponibles: {{first_name}}, {{company}}, {{unsubscribe_url}}</p></div><div class="card panel"><h3>Vista previa</h3><iframe class="preview-frame" id="designPreview" sandbox=""></iframe></div></div>');previewDesign()}
+function previewDesign(){const f=$('#designPreview'),t=$('#designHtml');if(!f||!t)return;const safe=t.value.replace(/<script[\s\S]*?<\/script>/gi,'').replace(/\son\w+\s*=\s*(['"]).*?\1/gi,'').replace(/javascript:/gi,'');f.srcdoc=safe}
+document.addEventListener('input',e=>{if(e.target.id==='contactSearch'){const q=e.target.value.toLowerCase();$('#contactsBody').innerHTML=contactRows(data.contacts.filter(c=>[c.email,c.first_name,c.last_name,c.company].join(' ').toLowerCase().includes(q)))}if(e.target.id==='designHtml')previewDesign()});
+$('#csvFile').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{const result=parseCSV(await file.text());csvRows=result;$('#csvPreview').innerHTML='<div class="grid two-col"><div class="card panel"><h3>'+result.accepted.length+' filas elegibles</h3><p>Con permiso y evidencia.</p></div><div class="card panel"><h3>'+result.rejected.length+' filas rechazadas</h3><p>Sin permiso, duplicadas o inválidas.</p></div></div>'+(result.rejected.length?'<div class="notice" style="margin-top:10px">Ejemplo de rechazo: '+esc(result.rejected[0].reason)+' (fila '+result.rejected[0].row+').</div>':'');toast('CSV analizado localmente.')}catch(err){toast(err.message)}e.target.value=''});
+window.addEventListener('hashchange',()=>{route=location.hash.slice(1)||'overview';render()});
+$('#menuToggle').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
+$('#helpBtn').addEventListener('click',()=>toast('Demo local: ninguna acción externa está habilitada.'));
+render();
