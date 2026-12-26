@@ -115,8 +115,8 @@ pub struct AnalystReport {
 
 /// Computes only confirmed outcomes. Opens and clicks are intentionally excluded.
 pub fn analyze_confirmed_metrics(metrics: ConfirmedMetrics) -> AnalystReport {
-    let reply_rate = (metrics.delivered > 0)
-        .then(|| metrics.replies as f64 / metrics.delivered as f64);
+    let reply_rate =
+        (metrics.delivered > 0).then(|| metrics.replies as f64 / metrics.delivered as f64);
     let conversion_rate = (metrics.delivered > 0)
         .then(|| metrics.opportunities_won as f64 / metrics.delivered as f64);
 
@@ -249,12 +249,30 @@ mod tests {
 
     #[test]
     fn orchestrator_routes_every_specialist_task() {
-        assert_eq!(assign_task(CoordinatorTask::AnalyzeCampaignResults).role, AgentRole::CampaignAnalyst);
-        assert_eq!(assign_task(CoordinatorTask::ReviewAudience).role, AgentRole::AudienceAnalyst);
-        assert_eq!(assign_task(CoordinatorTask::DraftCampaign).role, AgentRole::CampaignPlanner);
-        assert_eq!(assign_task(CoordinatorTask::ReviewDesign).role, AgentRole::DesignAssistant);
-        assert_eq!(assign_task(CoordinatorTask::ReviewCompliance).role, AgentRole::ComplianceReviewer);
-        assert_eq!(assign_task(CoordinatorTask::PrepareCrmRevisits).role, AgentRole::CrmAssistant);
+        assert_eq!(
+            assign_task(CoordinatorTask::AnalyzeCampaignResults).role,
+            AgentRole::CampaignAnalyst
+        );
+        assert_eq!(
+            assign_task(CoordinatorTask::ReviewAudience).role,
+            AgentRole::AudienceAnalyst
+        );
+        assert_eq!(
+            assign_task(CoordinatorTask::DraftCampaign).role,
+            AgentRole::CampaignPlanner
+        );
+        assert_eq!(
+            assign_task(CoordinatorTask::ReviewDesign).role,
+            AgentRole::DesignAssistant
+        );
+        assert_eq!(
+            assign_task(CoordinatorTask::ReviewCompliance).role,
+            AgentRole::ComplianceReviewer
+        );
+        assert_eq!(
+            assign_task(CoordinatorTask::PrepareCrmRevisits).role,
+            AgentRole::CrmAssistant
+        );
     }
 
     #[test]
