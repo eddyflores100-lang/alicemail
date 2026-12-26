@@ -49,7 +49,7 @@ El enrutamiento central, las reglas de elegibilidad, los controles de aprobació
 | Controles Rust | Elegibilidad de contactos y aprobación humana implementados con pruebas. |
 | Worker Cloudflare | Código fuente en el repo; aún no desplegado en la cuenta. |
 | API conectada a la UI | Pendiente. |
-| Base de datos de AliceMail | Pendiente. La cuenta Cloudflare alcanzó el límite de 10 bases D1; no se reutilizará una base perteneciente a otro proyecto. |
+| Base de datos de AliceMail | El esquema SQLite por Durable Object está en el código; falta desplegar y verificar el Worker. |
 | Integración de proveedores | Pendiente. |
 | Agentes especialistas conectados a herramientas persistentes | Pendiente. |
 
