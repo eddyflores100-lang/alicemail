@@ -16,13 +16,13 @@ Alice Orchestrator is the only task router. Specialist roles are not independent
 
 ## Not yet production-operational
 
-The Rust Worker source is not deployed in the Cloudflare account. The alicemail-api-staging Worker does not currently exist in the account, and the account has reached its D1 database quota (10/10), so a dedicated D1 database could not be provisioned. The existing databases belong to other applications and must not be repurposed.
+The Rust Worker source is not deployed in the Cloudflare account. The alicemail-api-staging Worker does not currently exist in the account. The chosen design uses SQLite-backed Durable Objects, so it does not require a new D1 database; the account's D1 quota (10/10) is not a blocker for this architecture.
 
 The current Pages UI is still a browser-session prototype. It does not yet call the Rust coordinator or persist its data. The specialist assignments in Rust are routing contracts, not proof that all specialist tools have been connected.
 
 ## Production activation gates
 
-1. Provision an AliceMail-specific persistent database after an approved D1 slot is available, or select a separately provisioned database explicitly assigned to AliceMail.
+1. Deploy the Worker with its SQLite-backed Durable Object namespace and verify tenant isolation and persistence.
 2. Deploy the Worker and bind its storage, queue, R2 bucket, and required secrets.
 3. Add authenticated API routes and tenant isolation before exposing customer data.
 4. Connect each specialist to its real, least-privilege tools and persist every run, result, and failure.
