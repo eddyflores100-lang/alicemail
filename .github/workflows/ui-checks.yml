@@ -33,6 +33,9 @@ jobs:
           grep -q 'function campaigns()' pages-ui/assets/app.js
           grep -q 'function crm()' pages-ui/assets/app.js
           grep -q 'permission_evidence_missing\|Falta evidencia de permiso' pages-ui/assets/app.js
+          grep -q 'Alice Orchestrator' pages-ui/assets/app.js
+          grep -q 'Backend no desplegado' pages-ui/assets/app.js
+          ! grep -q 'Propuesta solamente\|maqueta funcional de flujo' pages-ui/assets/app.js
       - name: Verify static security headers
         run: |
           grep -q 'Content-Security-Policy' pages-ui/_headers
