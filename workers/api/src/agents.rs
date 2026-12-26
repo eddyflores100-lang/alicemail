@@ -116,9 +116,9 @@ pub struct AnalystReport {
 /// Computes only confirmed outcomes. Opens and clicks are intentionally excluded.
 pub fn analyze_confirmed_metrics(metrics: ConfirmedMetrics) -> AnalystReport {
     let reply_rate =
-        (metrics.delivered > 0).then(|| metrics.replies as f64 / metrics.delivered as f64);
+        (metrics.delivered > 0).then_some(metrics.replies as f64 / metrics.delivered as f64);
     let conversion_rate = (metrics.delivered > 0)
-        .then(|| metrics.opportunities_won as f64 / metrics.delivered as f64);
+        .then_some(metrics.opportunities_won as f64 / metrics.delivered as f64);
 
     let mut notes = Vec::new();
     if metrics.delivered == 0 {
