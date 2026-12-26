@@ -87,7 +87,7 @@ Criterios:
 - WARM: interés tibio (pide más información, "ahora no", "más adelante", duda concreta).
 - COLD: no interesado, respuesta negativa o pide no recibir más correos.
 - OOO: fuera de oficina / autorespuesta automática (la reply debe indicar que se reintenta después).
-La reply debe fijarse en el objetivo comercial del remitente original (vender el servicio de datos de TechDigital) pero siempre respondiendo con naturalidad al contenido recibido.`
+La respuesta debe contestar el mensaje recibido con naturalidad y no inventar productos, precios, compromisos ni reuniones. Si el contacto pide no recibir más mensajes, no redactes una respuesta comercial y activa la supresión.`
 
 /** Clasifica una respuesta de lead. Nunca lanza: si la IA falla usa heurísticas */
 export async function classifyReply(input: {
