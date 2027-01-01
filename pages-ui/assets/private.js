@@ -267,6 +267,8 @@ function proposalHTML(){
     ${field('Asunto','sub'+i,m.subject)}${field('Mensaje','msg'+i,m.body,'textarea')}${field('Botón','cta'+i,m.cta||'Ver detalles')}
     ${selectField('Buzón propuesto','from'+i,data.senders.map(s=>s.email),old?.sequence?.[i]?.sender||old?.sender,'Sin asignar')}</details>`).join('')}
     ${field('Título de la página','headline',draft.headline)}${field('Texto de la página','landing',draft.landing,'textarea')}
+    ${field('Imagen real de producto (URL HTTPS opcional)','landingImage','','url')}
+    ${note('Si no hay imagen, Studio utiliza una ilustración editorial identificada como tal, nunca una captura inventada.')}
     ${selectField('Estilo','look',styles,draft.style,'')}
     <div class="actions">${btn('Vista previa','preview') }${btn(old?'Sustituir «'+esc(old.name)+'»':'Guardar secuencia','accept','primary')}</div>`;
 }
@@ -281,7 +283,7 @@ function materialize(draft){
     ${product.source==='Afiliado'?'<p><small>AliceLabs puede recibir una comisión por las compras desde este enlace.</small></p>':''}
     ${mail?'<p><a href="{{unsubscribe_url}}">Darme de baja</a></p>':''}</div></body></html>`;
   if(!input('headline')||!input('landing')||steps.some((_,i)=>!input('sub'+i)||!input('msg'+i)||!input('cta'+i)))throw Error('Completa los tres correos y la página de destino.');
-  return [...steps.map((_,i)=>html(input('sub'+i),input('msg'+i),input('cta'+i),true)),html(input('headline'),input('landing'),input('cta0'),false)];
+  return [...steps.map((_,i)=>html(input('sub'+i),input('msg'+i),input('cta'+i),true)),renderProductLanding({product,headline:input('headline'),copy:input('landing'),cta:input('cta0'),look:input('look'),image:input('landingImage')||''})];
 }
 function acceptProposal(draftInputs){
   const input=k=>draftInputs?draftInputs[k]:val(k);
