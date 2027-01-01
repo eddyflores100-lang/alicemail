@@ -1,40 +1,34 @@
 <!doctype html>
 <html lang="es">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101a2a">
-<title>AliceMail — Campaign workspace</title>
-<meta name="description" content="AliceMail: audiencias con permisos, diseño de emails y páginas, campañas y CRM de seguimiento.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23101a2a'/%3E%3Cpath d='M8 13h24v17H8z' fill='none' stroke='%235ee0b5' stroke-width='2'/%3E%3Cpath d='m9 14 11 9 11-9' fill='none' stroke='%235ee0b5' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#124b4c">
+  <title>AliceMail · Resumen</title>
+  <meta name="description" content="Organiza audiencias, crea campañas de correo y gestiona el seguimiento comercial en AliceMail.">
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="preload" as="font" href="assets/dm-700.woff" type="font/woff" crossorigin>
+  <link rel="preload" as="font" href="assets/dm-400.woff" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="assets/style.css">
+  <script defer src="assets/activity.js"></script>
+  <script defer src="assets/dashboard.js"></script>
+  <script defer src="assets/app.js"></script>
 </head>
 <body>
-<div class="app-shell">
- <aside class="sidebar" id="sidebar">
-  <a class="brand" href="#overview"><span class="brand-mark">A</span><span><b>AliceMail</b><small>CAMPAIGN WORKSPACE</small></span></a>
-  <div class="workspace"><span class="avatar">A</span><span><b>AliceLabs</b><small>Espacio de trabajo</small></span><span class="chevron">⌄</span></div>
-  <nav class="nav">
-   <span class="nav-label">WORKSPACE</span>
-   <a href="#overview" data-route="overview" class="active"><i>◫</i> Resumen</a>
-   <a href="#audiences" data-route="audiences"><i>◎</i> Audiencias <em id="navContacts">0</em></a>
-   <a href="#senders" data-route="senders"><i>↗</i> Cuentas de envío</a>
-   <a href="#studio" data-route="studio"><i>✳</i> Studio</a>
-   <a href="#campaigns" data-route="campaigns"><i>◉</i> Campañas</a>
-   <a href="#crm" data-route="crm"><i>▦</i> CRM y revisitas</a>
-   <span class="nav-label spaced">INTELLIGENCE</span>
-   <a href="#agents" data-route="agents"><i>✧</i> Agentes</a>
-   <a href="#reports" data-route="reports"><i>▥</i> Resultados</a>
-  </nav>
-  <div class="sidebar-bottom"><div class="status-line"><span class="status-dot"></span><span>Entorno de demostración</span></div><div class="user-row"><span class="avatar user">AL</span><span><b>AliceLabs LLC</b><small>Administrador</small></span><button class="more" aria-label="Más">···</button></div></div>
- </aside>
- <main class="main">
-  <header class="topbar"><button class="mobile-menu" id="menuToggle" aria-label="Abrir menú">☰</button><div class="breadcrumbs">AliceLabs <span>/</span> <b id="pageTitle">Resumen</b></div><div class="top-actions"><span class="demo-pill"><span></span> DEMO LOCAL</span><button class="icon-btn" id="helpBtn" title="Ayuda">?</button><span class="avatar top-avatar">AL</span></div></header>
-  <section class="page" id="pageContent"></section>
-  <footer class="footer"><span>AliceMail 2.0</span><span>Rust · Cloudflare · Privacidad primero</span><span>Las acciones externas están desactivadas en esta demo.</span></footer>
- </main>
-</div>
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
-<input type="file" id="csvFile" accept=".csv,text/csv" hidden>
-<script src="assets/app.js"></script>
-</body></html>
+  <a class="skip" href="#pageContent">Saltar al contenido</a>
+  <div class="wall" aria-hidden="true"></div>
+  <div class="app-shell">
+    <button class="scrim" data-action="menu" aria-label="Cerrar navegación" tabindex="-1"></button>
+    <aside class="sidebar" id="sidebar" aria-label="Panel lateral"></aside>
+    <main class="main">
+      <header class="topbar" id="topbar"></header>
+      <section class="page" id="pageContent" tabindex="-1"></section>
+      <footer><span>AliceMail · AliceLabs</span><span>Sesión local · Envíos desactivados</span></footer>
+    </main>
+  </div>
+  <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
+  <noscript>Activa JavaScript para usar AliceMail.</noscript>
+</body>
+</html>
