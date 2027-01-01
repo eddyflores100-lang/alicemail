@@ -344,20 +344,38 @@ export async function route(req,e){
   if(path==='crm-registry'||path==='crm-registry-edit'||path==='operational-dashboard'){
     const key='commercial-crm-edits-v1',saved=await box(e,key),edits=saved?.value||{};
     const read=async name=>{const obj=await e.STORE.get(name);requireThat(obj,'Registro comercial no disponible.',404);return obj.json()};
-    const stages=['Registrado en Enviados','Invitación enviada','Por revisar','Candidato verificado','Rebote','Interesado','No contactar','No interesado','Respondió','Afiliado confirmado','Seguimiento','Oportunidad','Ganado','Perdido'];
+    const stages=['Archivado','Registrado en Enviados','Invitación enviada','Por revisar','Candidato verificado','Rebote','Interesado','No contactar','No interesado','Respondió','Afiliado confirmado','Seguimiento','Oportunidad','Ganado','Perdido'];
     const rowsFor=async kind=>{
       requireThat(['crm','recipients','mail'].includes(kind));
-      const rows=await read('commercial-history-'+kind+'-v2.json');
+      const rows=await read('commercial-history-'+kind+'-'+(kind==='crm'?'v2':'v3')+'.json');
       requireThat(Array.isArray(rows)&&rows.length<2000);
       return rows.map((r,i)=>{const id=r.id||kind+'-'+(i+1);return {...r,id,...(edits[id]||{})}});
     };
     if(path==='operational-dashboard'){
-      const s=await read('commercial-history-dashboard-v1.json');const crm=await rowsFor('crm');
+      const s=await read('commercial-history-dashboard-v2.json');const crm=await rowsFor('crm'),mail=await rowsFor('mail');
       const groups={},statuses={};for(const r of crm){const st=r.status;statuses[st]=(statuses[st]||0)+1;groups[r.group]??={};groups[r.group][st]=(groups[r.group][st]||0)+1}
-      const today=new Date().toISOString().slice(0,10);
+      const today=localDay(new Date().toISOString());
       const due=crm.filter(r=>/^\d{4}-\d\d-\d\d$/.test(r.followup)&&!['Rebote','No contactar','No interesado','Perdido'].includes(r.status));
       const upcoming=due.filter(r=>r.followup>=today).sort((a,b)=>a.followup.localeCompare(b.followup));
-      return json({...s,crmGroups:groups,crmStatus:statuses,revisits:{upcomingCount:upcoming.length,overdueCount:due.length-upcoming.length,items:upcoming.slice(0,8).map(r=>({date:r.followup,company:r.name,product:r.product,next:r.next,status:r.status}))}});
+      const dated={};for(const r of mail){const date=localDay(r.date);if(date)(dated[date]??={date,mail:0,crm:0}).mail++}
+      for(const r of crm){const date=localDay(r.date);if(date)(dated[date]??={date,mail:0,crm:0}).crm++}
+      return json({...s,timeline:Object.values(dated).sort((a,b)=>a.date.localeCompare(b.date)),crmGroups:groups,crmStatus:statuses,revisits:{upcomingCount:upcoming.length,overdueCount:due.length-upcoming.length,items:upcoming.slice(0,8).map(r=>({date:r.followup,company:r.name,product:r.product,next:r.next,status:r.status}))}});
+    }
+    function localDay(value){
+      const x=String(value||'');if(/^\d{4}-\d\d-\d\d$/.test(x))return x;
+      const d=new Date(x);if(!Number.isFinite(d.getTime()))return '';
+      const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Guayaquil',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);
+      const f=t=>p.find(x=>x.type===t)?.value;return f('year')+'-'+f('month')+'-'+f('day');
+    }
+    function inFolder(r,k){
+      const st=r.status||'Registrado en Enviados';
+      if(k==='hot')return ['Interesado','Respondió','Oportunidad','Afiliado confirmado','Ganado'].includes(st);
+      if(k==='cold')return ['Invitación enviada','Registrado en Enviados','Candidato verificado','Por revisar'].includes(st);
+      if(k==='revisit')return !!localDay(r.followup)&&!['Rebote','No contactar','No interesado','Perdido','Archivado'].includes(st);
+      if(k==='no-contact')return ['No contactar','No interesado','Perdido'].includes(st);
+      if(k==='bounces')return st==='Rebote';
+      if(k==='archive')return ['Rebote','No contactar','No interesado','Perdido','Archivado'].includes(st);
+      return !k;
     }
     const kind=clean(b.kind,12),rows=await rowsFor(kind);
     if(path==='crm-registry-edit'){
@@ -370,19 +388,22 @@ export async function route(req,e){
       requireThat(await putEncrypted(e,key,edits,saved?.etag||''),'Conflicto de edición. Actualiza.',409);
       return json({ok:true});
     }
+    const folder=clean(b.folder,20),date=clean(b.date,10);requireThat(['','hot','cold','revisit','no-contact','bounces','archive'].includes(folder));
     const term=clean(b.term,150).toLowerCase(),group=clean(b.group,50),page=Math.max(0,Math.min(100,Math.floor(Number(b.page)||0)));
-    const filtered=rows.filter(r=>(!group||r.group===group||r.groups?.includes(group))&&(!term||[r.name,r.email,r.product,r.subject,r.status,...(r.recipients||[])].some(x=>String(x||'').toLowerCase().includes(term))));
-    return json({items:filtered.slice(page*25,(page+1)*25),count:filtered.length,page,stages});
+    const crmFolders=await rowsFor('crm');const folders=Object.fromEntries(['hot','cold','revisit','no-contact','bounces','archive'].map(k=>[k,crmFolders.filter(r=>inFolder(r,k)).length]));
+    const filtered=rows.filter(r=>inFolder(r,folder)&&(!date||localDay(r.date||r.lastDate)===date)&&(!group||r.group===group||r.groups?.includes(group))&&(!term||[r.name,r.email,r.product,r.subject,r.status,...(r.recipients||[])].some(x=>String(x||'').toLowerCase().includes(term))));
+    filtered.sort((a,b)=>String(b.date||b.lastDate||'').localeCompare(String(a.date||a.lastDate||'')));
+    return json({items:filtered.slice(page*25,(page+1)*25),count:filtered.length,page,stages,folders});
   }
   if(path==='commercial-history'){
-    const obj=await e.STORE.get('commercial-history-summary-v1.json');
+    const obj=await e.STORE.get('commercial-history-dashboard-v2.json')||await e.STORE.get('commercial-history-summary-v1.json');
     requireThat(obj,'Historial todavía no disponible.',404);
     const summary=await obj.json();
-    requireThat(summary.schema===1&&summary.crmCount===398&&summary.mailCount===546,'Historial inválido.',502);
+    requireThat(summary.schema===1&&Number.isSafeInteger(summary.crmCount)&&Number.isSafeInteger(summary.mailCount),'Historial inválido.',502);
     if(!b.kind)return json(summary);
     requireThat(['crm','mail'].includes(b.kind));
     const group=clean(b.group,50),page=Math.max(0,Math.min(50,Number(b.page)||0));
-    const stored=await e.STORE.get('commercial-history-'+b.kind+'-v1.json');requireThat(stored,'Detalle no disponible.',404);
+    const stored=await e.STORE.get('commercial-history-'+b.kind+'-'+(b.kind==='mail'?'v3':'v2')+'.json')||await e.STORE.get('commercial-history-'+b.kind+'-v1.json');requireThat(stored,'Detalle no disponible.',404);
     const rows=await stored.json();requireThat(Array.isArray(rows)&&rows.length<2000,'Historial inválido.',502);
     const filtered=group?rows.filter(r=>r.group===group):rows;
     return json({items:filtered.slice(page*25,(page+1)*25),count:filtered.length,page});

@@ -70,7 +70,7 @@ function currentRoute(){
   return Object.hasOwn(routes,key)?key:'overview';
 }
 function go(key,keep=false,fromHistory=false){
-  closeModal();menu(false);
+  closeModal();menu(false);if(key==='crm'&&!keep)resetCRM();
   if(!keep){listFilter='';campaignFilter='';contactPage=0}
   selectedDesign=null;
   if(!Object.hasOwn(routes,key))key='overview';
@@ -99,7 +99,7 @@ function shell() {
   const nav=Object.entries(routes).map(([key,[title,name]],i)=>
     (i===0?'<span class="nav-label">Principal</span>':i===5?'<span class="nav-label">Gestión</span>':'')+
     `<a href="#${key}" title="${title}" aria-label="${title}" ${route===key?'aria-current="page"':''}>
-      ${icon(name)}<span>${title}</span>${key==='audiences'?`<em>${num(data.contacts.length)}</em>`:''}</a>`).join('');
+      ${icon(name)}<span>${title}</span>${navigationCounter(key)}</a>`).join('');
   $('#sidebar').innerHTML=`<div class="brand-line">
     <a class="brand" href="#overview"><img src="assets/mark.svg" width="34" height="34" alt=""><span>AliceMail</span></a>
     ${iconBtn(compact?'PanelLeftOpen':'PanelLeftClose',compact?'Expandir menú':'Contraer menú','collapse','collapse')}
@@ -468,6 +468,7 @@ function toggleTask(key){
 }
 // Backend no desplegado para envíos. Alice Orchestrator genera borradores en private.js.
 function reports(){
+  if(isPrivate&&!example)return head('Resultados',periodPicker())+'<div id="commercialResults">Cargando rendimiento real…</div>';
   const series=analytics(data,example,period);
   return head('Resultados',periodPicker()+btn('Exportar CSV','export','primary','Download'),
     example?'Simulación de campañas. Todos los valores son de ejemplo.':'El informe cuenta registros creados en tu espacio privado. Para medir entregas y respuestas se necesita un proveedor conectado.')+

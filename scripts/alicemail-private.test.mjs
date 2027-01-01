@@ -156,9 +156,9 @@ test('Commercial history is owner-only and independent from audiences',async t=>
 test('Operational CRM edits only management fields and keeps original email evidence',async t=>{
   const {e,run}=fixture(t);
   e.STORE.put('commercial-history-crm-v2.json',JSON.stringify([{id:'crm-1',name:'Fixture',group:'Gumroad',status:'Interesado',followup:'2027-01-05'}]));
-  e.STORE.put('commercial-history-recipients-v2.json',JSON.stringify([{email:'fixture@example.com',groups:['Gumroad'],count:2,lastDate:'2027-01-01'}]));
-  e.STORE.put('commercial-history-mail-v2.json',JSON.stringify([{subject:'Fixture',recipients:['fixture@example.com'],group:'Gumroad'}]));
-  e.STORE.put('commercial-history-dashboard-v1.json',JSON.stringify({recipientCount:1,crmCount:1,mailCount:2}));
+  e.STORE.put('commercial-history-recipients-v3.json',JSON.stringify([{email:'fixture@example.com',groups:['Gumroad'],count:2,lastDate:'2027-01-01'}]));
+  e.STORE.put('commercial-history-mail-v3.json',JSON.stringify([{subject:'Fixture',recipients:['fixture@example.com'],group:'Gumroad'}]));
+  e.STORE.put('commercial-history-dashboard-v2.json',JSON.stringify({recipientCount:1,crmCount:1,mailCount:2}));
   assert.equal((await run('crm-registry',{kind:'recipients'},token({email:'visitor@example.com'}))).status,401);
   const rows=await (await run('crm-registry',{kind:'recipients',term:'fixture'})).json();assert.equal(rows.count,1);
   assert.equal((await run('crm-registry-edit',{kind:'recipients',id:rows.items[0].id,email:'other@example.com',status:'No contactar',note:'No insistir',followup:''})).status,200);
@@ -166,4 +166,13 @@ test('Operational CRM edits only management fields and keeps original email evid
   assert.equal((await run('crm-registry-edit',{kind:'mail',id:'mail-1',status:'Ganado'})).status,400);
   const dash=await (await run('operational-dashboard')).json();assert.equal(dash.crmStatus.Interesado,1);
   assert.equal((await (await run('load')).json()).w.contacts.length,0);
+});
+
+test('CRM folders and exact Ecuador day filters preserve send history',async t=>{
+  const {e,run}=fixture(t);
+  const crm=[{id:'crm-1',name:'Hot',status:'Interesado',group:'AliceLabs',followup:'2027-01-05'},{id:'crm-2',name:'Bounce',status:'Rebote',group:'Gumroad'},{id:'crm-3',name:'Cold',status:'Invitación enviada',group:'Hotmart'}];
+  e.STORE.put('commercial-history-crm-v2.json',JSON.stringify(crm));
+  e.STORE.put('commercial-history-mail-v3.json',JSON.stringify([{date:'2027-01-01T02:00:00Z',group:'AliceLabs'},{date:'2027-01-01T22:30:00Z',group:'AliceLabs'}]));
+  const a=await (await run('crm-registry',{kind:'crm',folder:'bounces'})).json();assert.equal(a.count,1);assert.equal(a.items[0].status,'Rebote');assert.equal(a.folders.hot,1);assert.equal(a.folders.revisit,1);
+  const b=await (await run('crm-registry',{kind:'mail',date:'2026-12-31'})).json();assert.equal(b.count,1);
 });
