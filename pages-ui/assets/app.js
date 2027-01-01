@@ -1,12 +1,11 @@
 'use strict';
 const $=(s,r=document)=>r.querySelector(s);
 const $$=(s,r=document)=>[...r.querySelectorAll(s)];
-const KEY='alicemail-demo-v2', SAMPLE_KEY='alicemail-sample-v1', MODE='alicemail-mode';
 const routes = {
   overview:['Resumen','LayoutDashboard',overview],campaigns:['Campañas','Send',campaigns],
-  audiences:['Audiencias','Users',audiences],senders:['Remitentes','Mail',senders],
+  audiences:['Audiencias','Users',audiences],inbox:['Bandeja','Inbox',inbox],senders:['Buzones','Mail',senders],
   studio:['Studio','Paintbrush',studio],crm:['CRM y revisitas','ContactRound',crm],
-  agents:['Agentes','Sparkles',agents],reports:['Resultados','ChartNoAxesCombined',reports]
+  catalog:['Productos','Tag',catalog],agents:['Agentes IA','Sparkles',agents],tools:['Conexiones','Link',connections],reports:['Resultados','ChartNoAxesCombined',reports]
 };
 const themes={lake:['Lago','Mountain'],sunset:['Atardecer','Sunset'],light:['Lima','Sun']};
 const stageNames=['nuevo','contactado','calificado','propuesta','ganado','nutrir','perdido'];
@@ -17,29 +16,22 @@ function read(store,key) {
 function write(store,key,value) {
   try{window[store].setItem(key,value);return true}catch{return false}
 }
-function loadWorkspace(seed,key){
-  try{
-    const stored=JSON.parse(read('sessionStorage',key)||'{}');
-    for(const field in seed)if(Array.isArray(stored[field]))seed[field]=stored[field];
-  }catch{toast('No se pudo leer la sesión anterior.')}
-  return seed;
-}
-const own=loadWorkspace(makeWorkspace(),KEY);
-let samples;
-let example=read('sessionStorage',MODE)==='sample'||(!read('sessionStorage',MODE)&&!Object.values(own).some(a=>a.length));
+const own=makeWorkspace();
+let example=!isPrivate;
 function activeData(){
-  if(!example)return own;
-  if(!samples)samples=loadWorkspace(makeSamples(),SAMPLE_KEY);
-  return samples;
+  if(isPrivate)return own;
+  const demo=makeSamples();
+  demo.products=[{name:'Agenda digital',brand:'Nube Estudio',source:'Ejemplo',url:'https://example.com',sales:0}];
+  demo.contacts.forEach((c,i)=>c.kind=i%3?'corporate':'personal');
+  return demo;
 }
 let data=activeData(),route=currentRoute(),theme=read('localStorage','alicemail-look')||'lake';
 let selectedDesign=null,editingId=null,csvRows=null,contactPage=0,listFilter='',campaignFilter='',modalSubmit='';
 let compact=read('localStorage','alicemail-mini')==='1';
 const mobile=matchMedia('(max-width: 900px)');
 function save(){
-  // Do not persist the generated address book. It is rebuilt only in sample mode.
-  const {contacts,...rest}=data;
-  return write('sessionStorage',example?SAMPLE_KEY:KEY,JSON.stringify(example?rest:data));
+  if(!example)queueSave();
+  return true;
 }
 function id(){return crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2)}
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -50,8 +42,13 @@ function dateText(v,year=false){
   const d=new Date(String(v).length===10?v+'T12:00:00':v);
   return isNaN(d)?'—':d.toLocaleDateString('es-EC',{day:'numeric',month:'short',year:year?'numeric':undefined}).replaceAll(' de ',' ').replaceAll('.','');
 }
-function contactName(c){return [c.first_name,c.last_name].filter(Boolean).join(' ')||c.email}
-function eligible(c){return c.permission_status==='granted'&&!c.suppressed&&!!c.permission_source&&!!c.permission_date}
+function contactName(c){return [c.first_name,c.last_name].filter(Boolean).join(' ')||c.email||c.company||'Registro incompleto'}
+function eligible(c){
+  const d=c.permission_date||'';
+  return validMail(c.email)&&['corporate','personal'].includes(c.kind)&&c.permission_status==='granted'&&!!c.permission_source?.trim()
+    &&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d
+    &&d<=new Date().toISOString().slice(0,10)&&!c.suppressed&&!c.unsubscribed&&!c.hard_bounce&&!c.complaint;
+}
 function contactLists(){return [...new Set(data.contacts.map(c=>c.list||'General'))]}
 function icon(name,size=19){return `<svg class="ico" aria-hidden="true" width="${size}" height="${size}"><use href="assets/icons.svg#${name}"/></svg>`}
 function btn(label,act,cls='',name=''){return `<button type="button" class="btn ${cls}" data-action="${esc(act)}">${name?icon(name,17):''}${label}</button>`}
@@ -80,15 +77,11 @@ function go(key,keep=false,fromHistory=false){
   if(!fromHistory&&location.hash!=='#'+key)history.pushState(null,'','#'+key);
   route=key;render();window.scrollTo(0,0);
 }
-function changeMode(useSamples){
-  example=useSamples;write('sessionStorage',MODE,useSamples?'sample':'own');
-  data=activeData();visibleSeries=new Set([0,1]);listFilter='';contactPage=0;campaignFilter='';
-}
 function finish(msg,key=route,keep=false) {
-  const stored=save();
+  save();
   closeModal();
   if(keep)render();else go(key);
-  toast(stored?msg:'Sin espacio para guardar. Los cambios solo durarán hasta recargar la página.');
+  if(example)toast(msg);
 }
 function applyLook(){
   if(!Object.hasOwn(themes,theme))theme='lake';
@@ -119,9 +112,9 @@ function shell() {
     <div class="sidebar-end">
       <button data-action="theme" title="Apariencia" aria-label="Apariencia">${icon('Palette')}<span>Apariencia</span></button>
       <button data-action="help" title="Ayuda" aria-label="Ayuda">${icon('CircleHelp')}<span>Ayuda</span></button>
-      <div class="mode-box"><b>${icon(example?'FlaskConical':'HardDrive',16)}${example?'Modo de ejemplo':'Sesión local'}</b>
-        <p>${example?'Explora el panel con datos ficticios.':'Tus cambios se guardan en esta pestaña.'}</p>
-        <button data-action="${example?'own':'sample'}">${example?'Usar mis datos':'Ver ejemplo'} ${icon('ArrowRight',15)}</button>
+      <div class="mode-box"><b>${icon(example?'FlaskConical':'HardDrive',16)}${example?'Modo de ejemplo':'Espacio privado'}</b>
+        <p>${example?'Explora el panel con datos ficticios.':'Guardado en Cloudflare'}</p>
+        <button data-action="${example?'own':'logout'}">${example?'Usar mis datos':'Cerrar sesión'} ${icon('ArrowRight',15)}</button>
       </div>
     </div>`;
   $('#topbar').innerHTML=`<button class="round" id="menuToggle" aria-label="Abrir menú" aria-controls="sidebar" aria-expanded="false" data-action="menu">${icon('Menu')}</button>
@@ -138,6 +131,7 @@ function render(){
   document.title='AliceMail · '+routes[route][0];
   $('#pageContent').innerHTML=selectedDesign&&route==='studio'?editor():routes[route][2]();
   bindChart();
+  afterRender();
   if($('#designHtml'))previewDesign();
 }
 function showModal(title,body,submit='',label='Guardar'){
@@ -153,9 +147,9 @@ function showModal(title,body,submit='',label='Guardar'){
 function closeModal(){if(modal.open)modal.close();modal.innerHTML='';modalSubmit='';csvRows=null}
 function workspace(){
   showModal('Espacio de trabajo',`<div class="choices">
-    ${[['own','HardDrive','Mi espacio','Tus contactos y borradores de esta pestaña.'],['sample','FlaskConical','Datos de ejemplo','Una simulación independiente con registros ficticios.']].map(([key,name,title,desc])=>
+    ${[['own','HardDrive','Mi espacio','Tus buzones, contactos y borradores privados.'],['sample','FlaskConical','Datos de ejemplo','Una simulación independiente con registros ficticios.']].map(([key,name,title,desc])=>
     `<button data-action="${key}" aria-pressed="${(key==='sample')===example}">${icon(name,23)}<span><b>${title}</b><small>${desc}</small></span>${(key==='sample')===example?icon('Check'):''}</button>`).join('')}
-    </div>${note('Los cambios duran hasta cerrar la pestaña. Los envíos están desactivados en ambos espacios.')}`);
+    </div>${note('El ejemplo se reinicia al recargar. Mi espacio conserva los datos en Cloudflare. Los envíos están desactivados.') }${example?'':btn('Cerrar sesión','logout')}`);
 }
 function appearance(){
   showModal('Apariencia',`<div class="choices looks">${Object.entries(themes).map(([key,[label]])=>
@@ -168,7 +162,7 @@ function help(){
   showModal('Ayuda de AliceMail',`<h3>Prepara una campaña</h3>
     <ol><li>Selecciona <b>Mi espacio</b> y carga un CSV en Audiencias.</li><li>Registra un remitente y crea un correo en Studio.</li><li>Combina los elementos en un borrador de Campañas.</li><li>Organiza las revisitas en el CRM.</li></ol>
     <p>Usa <kbd>Ctrl K</kbd> para buscar. En los gráficos, selecciona las series y recorre las fechas con las flechas del teclado.</p>
-    ${note('Esta versión funciona en la pestaña actual. Al cerrarla se pierden los cambios. No envía correos ni necesita claves.')}${btn('Elegir espacio','workspace','primary','ArrowRightLeft')}`);
+    ${note('Mi espacio requiere identificación. La demo se reinicia al recargar. No se envían campañas.')}${btn('Elegir espacio','workspace','primary','ArrowRightLeft')}`);
 }
 function searchRows(q) {
   const items=Object.entries(routes).map(([route,[title,name]])=>[title,'Sección',name,'go:'+route]);
@@ -204,7 +198,7 @@ function selectField(label,key,items,selected='',prompt='Seleccionar',wide=false
   return `<label class="field ${wide?'wide':''}">${label}<select id="${key}">${options(items,selected,prompt)}</select></label>`;
 }
 function localHint(){
-  return `<p class="local-hint">${icon('Info',15)} ${example?'Guardarás en el ejemplo. Para trabajar con tus registros, elige Mi espacio.':'Guardado local en esta pestaña. Envíos desactivados.'}</p>`;
+  return `<p class="local-hint">${icon('Info',15)} ${example?'Guardarás en el ejemplo. Para trabajar con tus registros, elige Mi espacio.':'Guardado privado en Cloudflare. Envíos desactivados.'}</p>`;
 }
 const val=s=>$('#'+s).value.trim();
 const find=(kind,key)=>data[kind].find(item=>item.id===key);
@@ -212,28 +206,29 @@ function audiences(){
   return head('Audiencias',btn('Plantilla CSV','csv-template','','Download')+btn('Importar CSV','import','primary','Upload'))+
     `<section class="card"><div class="toolbar"><label class="search-field">${icon('Search',17)}
     <input id="contactSearch" aria-label="Buscar contactos" type="search" placeholder="Nombre, empresa o correo"></label>
-    <select id="listFilter" aria-label="Filtrar por lista">${options(contactLists(),listFilter,'Todas las listas')}</select>
+    <select id="typeFilter" aria-label="Filtrar por público">${options(kinds,kindFilter,'Todos los públicos')}</select>
+    <select id="listFilter"  aria-label="Filtrar por lista">${options(contactLists(),listFilter,'Todas las listas')}</select>
     <span class="badge green">${num(data.contacts.filter(eligible).length)} con permiso</span></div>
     <div id="contactTable">${contactTable('')}</div></section>`;
 }
 function contactTable(q){
-  const matchesFilter=data.contacts.filter(c=>(!listFilter||(c.list||'General')===listFilter)&&matches(q,c.email,contactName(c),c.company));
+  const matchesFilter=data.contacts.filter(c=>(!kindFilter||c.kind===kindFilter)&&(!listFilter||(c.list||'General')===listFilter)&&matches(q,c.email,contactName(c),c.company));
   const start=contactPage*15;
   const rows=matchesFilter.slice(start,start+15);
   if(!rows.length)return empty('Users',data.contacts.length?'Sin coincidencias':'Aún no hay contactos',data.contacts.length?'':btn('Importar CSV','import'));
   return `<div class="scroll"><table><thead><tr><th>Contacto</th><th>Empresa</th><th>Origen del permiso</th><th>Estado</th><th>Lista</th></tr></thead>
     <tbody>${rows.map((c,i)=>`<tr><td><button class="person" data-action="contact:${esc(c.id)}">
     <span class="tile tone${i%4}">${esc(contactName(c)[0])}</span><span><b>${esc(contactName(c))}</b><small>${esc(c.email)}</small></span></button></td>
-    <td>${esc(c.company||'—')}</td><td>${esc(c.permission_source||'Sin evidencia')}<small>${dateText(c.permission_date,true)}</small></td>
+    <td>${esc(c.company||'—')}<small>${typeName(c.kind)}</small></td><td>${esc(c.permission_source||'Sin evidencia')}<small>${dateText(c.permission_date,true)}</small></td>
     <td><span class="badge ${eligible(c)?'green':'amber'}">${eligible(c)?'Elegible':'No enviar'}</span></td>
     <td>${esc(c.list||'General')}</td></tr>`).join('')}</tbody></table></div>
     <div class="pager"><span>${num(start+1)}–${num(start+rows.length)} de ${num(matchesFilter.length)}</span>
     ${start>0?iconBtn('ChevronLeft','Anterior','prev'):''}${start+15<matchesFilter.length?iconBtn('ChevronRight','Siguiente','next'):''}</div>`;
 }
 function contactView(c){
-  showModal(contactName(c),`<div class="facts">${[['Correo',c.email],['Empresa',c.company],['Lista',c.list],['Permiso',eligible(c)?'Documentado':'No enviar'],['Fuente',c.permission_source],['Fecha',dateText(c.permission_date,true)]].map(([k,v])=>`<div>${k}<b>${esc(v||'—')}</b></div>`).join('')}</div>`,'new-opportunity:'+c.id,'Nueva oportunidad');
+  showModal(contactName(c),`<div class="facts">${[['Correo',c.email],['Público',typeName(c.kind)],['Procedencia',c.origin],['Importación',dateText(c.created,true)],['Empresa',c.company],['Lista',c.list],['Permiso',eligible(c)?'Documentado':'No enviar'],['Fuente',c.permission_source],['Fecha',dateText(c.permission_date,true)]].map(([k,v])=>`<div>${k}<b>${esc(v||'—')}</b></div>`).join('')}</div>${btn('Revisar registro','revise:'+c.id)}`,'new-opportunity:'+c.id,'Nueva oportunidad');
 }
-const csvHeaders=['email','first_name','last_name','company','job_title','permission_status','permission_source','permission_date'];
+const csvHeaders=['email','first_name','last_name','company','job_title','permission_status','permission_source','permission_date','audience_type','source','suppressed','unsubscribed','hard_bounce','complaint'];
 function downloadCsv(name,rows){
   const quote=value=>{
     let cell=String(value??'');
@@ -246,7 +241,9 @@ function downloadCsv(name,rows){
   a.download=name+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 }
 function openImport(){
-  showModal('Importar audiencia',`${note((example?'Al importar pasarás a <b>Mi espacio</b>. ':'')+'El archivo se procesa en esta pestaña. Incluye email, permission_status (granted), permission_source y permission_date (AAAA-MM-DD).')}
+  if(example)return workspace();
+  showModal('Importar audiencia',`${note('Aceptamos registros incompletos. Falta evidencia de permiso si no consta granted, fuente y fecha válida. Solo se habilitan correos válidos y sin exclusiones.')}
+    ${selectField('Público si falta audience_type','csvKind',kinds,'personal','',true)}
     <div class="dropzone" id="dropCsv">${icon('FileSpreadsheet',28)}<b>Arrastra tu CSV aquí</b>
     <div class="actions">${btn('Elegir archivo','pick-csv','small','Upload')}${btn('Plantilla','csv-template','small','Download')}</div></div>
     <div id="csvPreview"></div>${field('Nombre de la lista','listName','','text',true,'Ej. Clientes de enero')}`,'import-save','Importar');
@@ -268,74 +265,61 @@ function csvRecords(text){
   row.push(v.trim());if(row.some(Boolean))records.push(row);
   return records;
 }
-function parseCSV(text){
+function parseCSV(text,fileName){
   const [first,...lines]=csvRecords(text.replace(/^\uFEFF/,''));
-  const headers=first?.map(h=>h.toLowerCase())||[];
-  for(const k of ['email','permission_status','permission_source','permission_date']){
-    if(!headers.includes(k))throw Error('Falta la columna '+k+'.');
-  }
-  const accepted=[],rejected=[],seen=new Set(own.contacts.map(c=>c.email.toLowerCase()));
+  const aliases={correo:'email',nombre:'first_name',apellido:'last_name',empresa:'company',origen:'source',tipo:'audience_type'};
+  const headers=(first||[]).map(h=>h.trim().toLowerCase()).map(h=>Object.hasOwn(aliases,h)?aliases[h]:h);
+  if(!headers.some(x=>csvHeaders.includes(x))||new Set(headers).size!==headers.length)throw Error('Revisa los encabezados de la plantilla.');
+  const accepted=[],rejected=[],seen=new Set(own.contacts.map(c=>c.email)),blocks=new Set();
   lines.forEach((row,i)=>{
-    const item=Object.fromEntries(csvHeaders.map(k=>[k,row[headers.indexOf(k)]||'']));
-    const email=item.email.toLowerCase(), date=item.permission_date;
-    let reason='';
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))reason='Correo inválido';
-    else if(seen.has(email))reason='Correo duplicado';
-    else if(item.permission_status.toLowerCase()!=='granted'||!item.permission_source||!date)reason='Falta evidencia de permiso';
-    else if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||dayKey(date+'T12:00:00')!==date||date>dayKey())reason='Fecha de permiso inválida';
-    if(reason)rejected.push({row:i+2,reason});
-    else{
-      seen.add(email);
-      accepted.push({...item,id:id(),email,permission_status:'granted',suppressed:false,created:new Date().toISOString()});
-    }
+    const c=Object.fromEntries(csvHeaders.map(k=>[k,(row[headers.indexOf(k)]||'').trim()]));
+    c.email=c.email.toLowerCase();
+    for(const flag of ['suppressed','unsubscribed','hard_bounce','complaint'])c[flag]=!/^($|no|false|0)$/i.test(c[flag]);
+    if(c.email&&(c.suppressed||c.unsubscribed||c.hard_bounce||c.complaint||/^(denied|revoked|unsubscribed)$/i.test(c.permission_status)))blocks.add(c.email);
+    if(c.email&&seen.has(c.email))return rejected.push({row:i+2,reason:'Duplicado'});
+    if(c.email)seen.add(c.email);
+    c.kind=/^personal$/i.test(c.audience_type)?'personal':/^(corporate|corporativ[oa])$/i.test(c.audience_type)?'corporate':'';
+    c.permission_status=c.permission_status.toLowerCase();
+    c.origin=[c.source,fileName,'fila '+(i+2)].filter(Boolean).join(' · ');
+    accepted.push({...c,id:id(),created:new Date().toISOString()});
   });
-  return {accepted,rejected};
+  for(const c of accepted)if(blocks.has(c.email))c.suppressed=true;
+  return {accepted,rejected,blocks};
+}
+function csvCount(){
+  const group=val('csvKind');
+  for(const c of csvRows.accepted)if(!c.audience_type)c.kind=group;
+  const ok=csvRows.accepted.filter(eligible).length;
+  $('#counts').textContent=ok+' elegibles · '+(csvRows.accepted.length-ok)+' sin envío · '+csvRows.rejected.length+' duplicados · '+csvRows.blocks.size+' exclusiones';
 }
 async function previewFile(file){
   const output=$('#csvPreview');if(!file||!output)return;
   csvRows=null;output.textContent='Leyendo archivo…';$('#feedback').textContent='';
   const ticket=++previewFile.count;
   try{
-    const rows=parseCSV(await file.text());
+    if(file.size>4000000)throw Error('Divide el archivo en partes más pequeñas.');
+    const rows=parseCSV(await file.text(),file.name);
     if(!output.isConnected||ticket!==previewFile.count)return;
     csvRows=rows;
-    output.innerHTML=`<b>${esc(file.name)}</b><p>${rows.accepted.length} elegibles · ${rows.rejected.length} rechazadas</p>
+    output.innerHTML=`<b>${esc(file.name)}</b><p id="counts"></p>
       ${rows.rejected.slice(0,4).map(x=>`<small>Fila ${x.row} · ${x.reason}</small>`).join('')}`;
+    csvCount();
   }catch(err){if(ticket===previewFile.count)output.textContent=err.message}
 }
 previewFile.count=0;
 function importSave(){
   const accepted=csvRows?.accepted;
-  if(!accepted?.length)return toast('Selecciona un archivo con al menos una fila elegible.');
+  if(!accepted?.length&&!csvRows?.blocks.size)return toast('No hay filas nuevas.');
+  if(accepted.some(c=>c.email.length>256))return toast('Revisa los correos con más de 256 caracteres.');
   const name=val('listName')||'Audiencia importada';
-  const updated={...own,contacts:own.contacts.concat(accepted.map(c=>({...c,list:name}))),
+  const updated={...own,contacts:own.contacts.map(c=>csvRows.blocks.has(c.email)?{...c,suppressed:true}:c).concat(accepted.map(c=>({...c,list:name,permission_status:eligible(c)?'granted':'pending'}))),
     lists:own.lists.map(l=>({...l})),events:[{text:'Importaste '+accepted.length+' contactos',time:new Date().toISOString()},...own.events]};
   const list=updated.lists.find(l=>l.name===name);
   if(list)list.count=updated.contacts.filter(c=>c.list===name).length;
-  else updated.lists.push({id:id(),name,count:accepted.length});
-  if(!write('sessionStorage',KEY,JSON.stringify(updated)))return toast('El archivo supera el espacio disponible. Reduce el número de filas.');
-  Object.assign(own,updated);changeMode(false);go('audiences');
-  toast(num(accepted.length)+' contactos importados a Mi espacio.');
+  else if(accepted.length)updated.lists.push({id:id(),name,count:accepted.length});
+  if(JSON.stringify(updated).length>5900000)return toast('La carga supera la capacidad del espacio.');
+  Object.assign(own,updated);kindFilter='';finish('Audiencia actualizada.','audiences');
 }
-function senders(){
-  return head('Remitentes',btn('Añadir remitente','add-sender','primary','Plus'),
-    'Registra únicamente identidades de envío. La conexión al proveedor está desactivada y nunca se solicitan claves.')+
-    `<div class="tiles">${data.senders.map((s,i)=>`<article class="card"><div class="panel-title"><span class="tile tone${i%4}">${icon('Mail')}</span>
-    ${badge(s.sample?'Ejemplo':'Pendiente')}</div><h2>${esc(s.name)}</h2><p>${esc(s.email)}</p><small>${esc(s.provider)}</small></article>`).join('')||empty('MailPlus','Registra tu primera cuenta',btn('Añadir remitente','add-sender'))}</div>
-    <article class="card details"><h2>Antes del envío</h2><p>Verifica la identidad y el dominio con tu proveedor. Revisa SPF, DKIM y DMARC, los límites de envío y la gestión de bajas y rebotes.</p></article>`;
-}
-function addSender(){
-  showModal('Registrar remitente',`<div class="fields">${field('Nombre visible','senderName')}
-    ${selectField('Proveedor','senderProvider',['Proveedor de campañas','Resend','Mailgun','Postmark','Otro proveedor'],'','')}
-    ${field('Correo del remitente','senderEmail','','email',true,'equipo@tudominio.com')}</div>${localHint()}`,'sender-save');
-}
-function saveSender(){
-  const name=val('senderName'),email=val('senderEmail').toLowerCase();
-  if(!name||!email||!$('#senderEmail').checkValidity()||!email.split('@')[1]?.includes('.'))return toast('Completa el nombre y un correo válido.');
-  if(data.senders.some(s=>s.email.toLowerCase()===email))return toast('Esa cuenta ya existe.');
-  data.senders.push({id:id(),name,email,provider:val('senderProvider')});finish('Remitente pendiente de conexión.','senders');
-}
-
 function studio(){
   return head('Studio',btn('Nuevo diseño','new-design','primary','Plus'))+
     `<div class="tiles">${[...data.designs].reverse().map((d,i)=>`<article class="card">
@@ -356,8 +340,7 @@ function createDesign(){
   const d={id:id(),name,kind,version:1,created,updated:created,html:kind==='email'?blankEmail:
     blankEmail.replace('Hola, {{first_name}}','Bienvenido').replace(/<p><a.*?<\/p>/,'')};
   data.designs.push(d);
-  const ok=save();editDesign(d.id);
-  if(!ok)toast('No queda espacio en la sesión. Los cambios se perderán al recargar.');
+  save();editDesign(d.id);
 }
 function editDesign(key){
   go('studio'); selectedDesign=key;render();
@@ -381,18 +364,20 @@ function saveDesign(){
   const d=find('designs',selectedDesign);
   d.html=$('#designHtml').value;d.updated=new Date().toISOString();d.version++;
   $('#version').textContent='v'+d.version;
-  toast(save()?'Versión '+d.version+' guardada.':'Sin espacio en la sesión. No se guardó la versión.');
+  save();if(example)toast('Versión '+d.version+' guardada en la demo.');
 }
 function campaigns(){
   const states=['','Borrador',...(example?['En curso','Finalizada']:[])];
   const filtered=sortedCampaigns().filter(c=>!campaignFilter||c.status===campaignFilter);
-  return head('Campañas',btn('Nueva campaña','new-campaign','primary','Plus'))+
+  return head('Campañas',btn('Crear secuencia','go:agents','','Sparkles')+btn('Nueva campaña','new-campaign','primary','Plus'))+
     `<div class="filters">${states.map(s=>`<button data-action="filter:${s}" aria-pressed="${s===campaignFilter}">${s||'Todas'} <span>${data.campaigns.filter(c=>!s||c.status===s).length}</span></button>`).join('')}</div>
     <div class="tiles">${filtered.map((c,i)=>`<article class="card">
     <div class="panel-title">${campaignIcon(c,i)}${badge(c.status)}</div><h2>${esc(c.name)}</h2>
     <p>${esc(c.goal||'Sin objetivo definido')}</p>
+    ${c.example==null?`<p>${c.sequence?.length||1} correo(s) · ${recipients(c).length} elegibles · ${typeName(c.kind)}</p>`:''}
     <small>${esc(c.audience||'Sin audiencia')} · ${dateText(c.updated,true)}</small>
     <div class="actions">${btn(c.example!=null?'Ver resultados':'Editar borrador','edit-campaign:'+c.id,'small',c.example!=null?'ChartLine':'SquarePen')}
+    ${c.sequence?btn('Secuencia','sequence:'+c.id,'small'):''}${c.example==null?btn('Rehacer','redo:'+c.id,'small'):''}
     ${iconBtn('Copy','Duplicar como borrador','duplicate:'+c.id)}</div></article>`).join('')||empty('Megaphone','Sin campañas en esta vista',btn('Crear borrador','new-campaign'))}</div>`;
 }
 function campaignDialog(c={},duplicate=false){
@@ -402,23 +387,30 @@ function campaignDialog(c={},duplicate=false){
       <div class="facts">${demoMetrics.map((s,i)=>`<div>${s}<b>${num(totals[i])}</b></div>`).join('')}</div>`,'duplicate:'+c.id,'Duplicar como borrador');
     return;
   }
-  editingId=duplicate?null:c.id;
+  editingId=duplicate?null:c.id;copyFrom=duplicate?c:null;
   const designs=kind=>data.designs.filter(d=>d.kind===kind).map(d=>[d.id,d.name]);
   showModal(editingId?'Editar campaña':'Nueva campaña',`<div class="fields">
     ${field('Nombre de la campaña','campaignName',duplicate?c.name+' (copia)':c.name,'text',true,'Ej. Boletín de enero')}
+    ${selectField('Público','campaignKind',kinds,c.kind||'personal','')}
+    <div id="reach" class="local-hint"></div>
     ${selectField('Audiencia','campaignAudience',contactLists(),c.audience,'Sin asignar')}
     ${selectField('Remitente','campaignSender',data.senders.map(s=>s.email),c.sender,'Sin asignar')}
     ${selectField('Diseño de correo','campaignEmail',designs('email'),c.emailDesign,'Sin asignar')}
     ${selectField('Página de destino','campaignLanding',designs('landing_page'),c.landingDesign,'Opcional')}
     ${field('Objetivo','campaignGoal',c.goal,'textarea',true)}
-    </div>${localHint()}`,'campaign-save','Guardar borrador');
+    </div>${localHint()}`,'campaign-save','Guardar borrador');reach();
 }
 function saveCampaign(){
   const name=val('campaignName');if(!name)return toast('Escribe un nombre para la campaña.');
   const c=find('campaigns',editingId);
   const updated=new Date().toISOString();
-  const draft={name,audience:val('campaignAudience'),sender:val('campaignSender'),emailDesign:val('campaignEmail'),
+  const draft={name,kind:val('campaignKind'),audience:val('campaignAudience'),sender:val('campaignSender'),emailDesign:val('campaignEmail'),
     landingDesign:val('campaignLanding'),goal:val('campaignGoal'),status:'Borrador',updated};
+  if((c||copyFrom)?.sequence){
+    draft.sequence=structuredClone((c||copyFrom).sequence);
+    Object.assign(draft.sequence[0],{sender:draft.sender,designId:draft.emailDesign});
+    draft.productUrl=(c||copyFrom).productUrl;
+  }
   if(c)Object.assign(c,draft);else data.campaigns.push({id:id(),created:updated,...draft});
   finish('Borrador guardado. No se enviaron correos.','campaigns');
 }
@@ -473,37 +465,25 @@ function toggleTask(key){
   finish(done?'Revisita completada.':'Revisita reabierta.',route,true);
   if(popup)alerts();
 }
-function agents(){
-  const agents=[
-    ['ChartLine','Analista de resultados','Interpreta entregas, respuestas y conversiones.','reports'],
-    ['Users','Analista de audiencia','Revisa el origen, los duplicados y la calidad de los datos.','audiences'],
-    ['Send','Planificador de campañas','Organiza objetivos y segmentos en borradores.','campaigns'],
-    ['Paintbrush','Diseñador','Prepara correos y páginas de destino.','studio'],
-    ['ShieldCheck','Revisor de permisos','Revisa bajas y exclusiones antes del envío.','audiences'],
-    ['ContactRound','Asistente de CRM','Organiza tareas a partir de las oportunidades.','crm']
-  ];
-  return head('Agentes')+`<section class="card details"><div class="panel-title"><h2> Alice Orchestrator</h2>
-    <span class="badge amber">Backend no desplegado</span></div><p>El coordinador en Rust aún no está conectado a esta interfaz. Puedes trabajar en cada sección de forma manual. Los agentes no realizan acciones externas.</p></section>
-    <div class="tiles">${agents.map(([name,title,text,key],i)=>`<article class="card"><span class="tile tone${i%4}">${icon(name)}</span>
-    <h2>${title}</h2><p>${text}</p>${moreLink(key,'Ir a '+routes[key][0])}</article>`).join('')}</div>`;
-}
+// Backend no desplegado para envíos. Alice Orchestrator genera borradores en private.js.
 function reports(){
   const series=analytics(data,example,period);
   return head('Resultados',periodPicker()+btn('Exportar CSV','export','primary','Download'),
-    example?'Simulación de campañas. Todos los valores son de ejemplo.':'El informe cuenta registros creados en tu sesión. Para medir entregas y respuestas se necesita un proveedor conectado.')+
+    example?'Simulación de campañas. Todos los valores son de ejemplo.':'El informe cuenta registros creados en tu espacio privado. Para medir entregas y respuestas se necesita un proveedor conectado.')+
     metrics(series)+`<div class="split">${performanceCard(series)}${audienceCard()}</div>
     <section class="card details"><h2>Detalle por día</h2><div class="scroll"><table class="daily-table"><thead><tr><th>Fecha</th>${labels().map(l=>`<th>${l}</th>`).join('')}</tr></thead>
     <tbody>${series.dates.map((d,i)=>`<tr><td>${dateText(d,true)}</td>${series.current[i].map(v=>`<td>${num(v)}</td>`).join('')}</tr>`).reverse().join('')}</tbody></table></div></section>`;
 }
 function exportReport(){
   const s=analytics(data,example,period);
-  downloadCsv('AliceMail-'+(example?'ejemplo':'local')+'-'+period+'d',[['Origen','Fecha',...labels()],...s.dates.map((d,i)=>[example?'Ejemplo':'Local',d,...s.current[i]])]);
+  downloadCsv('AliceMail-'+(example?'ejemplo':'privado')+'-'+period+'d',[['Origen','Fecha',...labels()],...s.dates.map((d,i)=>[example?'Ejemplo':'Privado',d,...s.current[i]])]);
 }
 
 function updateContacts(){
   $('#contactTable').innerHTML=contactTable(val('contactSearch'));
 }
 function action(raw){
+  if(!loaded)return;
   const [act,key]=raw.split(':');
   switch(act){
     case 'go':return go(key);
@@ -511,11 +491,12 @@ function action(raw){
     case 'collapse':compact=!compact;write('localStorage','alicemail-mini',compact?'1':'0');return shell();
     case 'menu':return menu(!document.body.classList.contains('nav-open'));
     case 'profile':return showModal('AliceLabs LLC',`<div class="facts"><div>Perfil<b>Administrador</b></div><div>Espacio<b>${example?'Datos de ejemplo':'Mi espacio'}</b></div>
-      <div>Almacenamiento<b>Esta pestaña</b></div></div>${btn('Cambiar espacio','workspace','','ArrowRightLeft')}`);
+      <div>Almacenamiento<b>${example?'Temporal':'Cloudflare'}</b></div></div>${btn('Cambiar espacio','workspace','','ArrowRightLeft')}`);
     case 'workspace':return workspace();
     case 'own':case 'sample':
-      changeMode(act==='sample');go('overview');
-      return toast(example?'Viendo datos de ejemplo.':'Mi espacio · Los datos duran hasta cerrar esta pestaña.');
+      if((act==='sample')===example)return closeModal();
+      return location.assign((example?privateOrigin:'https://alicemail.pages.dev')+'/#'+route);
+    case 'logout':return location.assign('/cdn-cgi/access/logout');
     case 'theme':return appearance();
     case 'look':theme=key;write('localStorage','alicemail-look',theme);applyLook();return closeModal();
     case 'help':return help();
@@ -561,7 +542,7 @@ function action(raw){
     case 'opp-save':return saveOpportunity();
     case 'task':return toggleTask(key);
     case 'export':return exportReport();
-    default:return;
+    default:return privateAction(act,key).catch(e=>toast(e.message));
   }
   render();
   if(act==='filter'||act==='series'||act==='chart'){
@@ -591,11 +572,15 @@ document.addEventListener('input',e=>{
   if(e.target.id==='designHtml')previewDesign();
 });
 document.addEventListener('change',e=>{
+  if(e.target.id==='csvKind'&&csvRows)csvCount();
+  if(e.target.id==='typeFilter'){kindFilter=e.target.value;contactPage=0;updateContacts()}
+  if(['campaignKind','campaignAudience'].includes(e.target.id))reach();
   if(e.target.id==='listFilter'){listFilter=e.target.value;contactPage=0;updateContacts()}
   if(e.target.id==='period'){period=Number(e.target.value);render();$('#period').focus({preventScroll:true})}
   if(e.target.id==='csvFile'){previewFile(e.target.files[0]);e.target.value=''}
 });
 document.addEventListener('keydown',e=>{
+  if(!loaded)return;
   if(e.key==='Escape'&&!modal.open)menu(false);
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
     e.preventDefault();if(!modal.open){menu(false);search()}
@@ -609,6 +594,6 @@ document.addEventListener('keydown',e=>{
 modal.addEventListener('cancel',e=>{e.preventDefault();closeModal()});
 modal.addEventListener('dragover',e=>{if($('#dropCsv'))e.preventDefault()});
 modal.addEventListener('drop',e=>{if($('#dropCsv')){e.preventDefault();previewFile(e.dataTransfer.files[0])}});
-window.addEventListener('hashchange',()=>{go(currentRoute(),false,true)});
-mobile.addEventListener('change',()=>{menu(false);shell()});
-render();
+window.addEventListener('hashchange',()=>{if(loaded)go(currentRoute(),false,true)});
+mobile.addEventListener('change',()=>{if(loaded){menu(false);shell()}});
+boot();

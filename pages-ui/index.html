@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="assets/style.css">
   <script defer src="assets/activity.js"></script>
   <script defer src="assets/dashboard.js"></script>
+  <script defer src="assets/private.js"></script>
   <script defer src="assets/app.js"></script>
 </head>
 <body>
@@ -23,10 +24,11 @@
     <main class="main">
       <header class="topbar" id="topbar"></header>
       <section class="page" id="pageContent" tabindex="-1"></section>
-      <footer><span>AliceMail · AliceLabs</span><span>Sesión local · Envíos desactivados</span></footer>
+      <footer><span>AliceMail · AliceLabs</span><span>Envíos desactivados</span></footer>
     </main>
   </div>
   <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+  <div id="sync" role="status" hidden></div>
   <div id="toast" role="status" aria-live="polite"></div>
   <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
   <noscript>Activa JavaScript para usar AliceMail.</noscript>

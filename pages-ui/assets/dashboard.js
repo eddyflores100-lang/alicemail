@@ -62,7 +62,7 @@ function metrics(series) {
 function metricDetails(i) {
   const series=analytics(data,example,period);
   const prev=series.previous[i],value=series.totals[i];
-  showModal(labels()[i],`<p>${example?'Estas cifras son de ejemplo.':'Se cuentan altas registradas en esta sesión.'}</p>
+  showModal(labels()[i],`<p>${example?'Estas cifras son de ejemplo.':'Se cuentan altas registradas en tu espacio privado.'}</p>
     <div class="facts">
       <div>Últimos ${period} días<b>${num(value)}</b></div>
       <div>${period} días anteriores<b>${num(prev)}</b></div>

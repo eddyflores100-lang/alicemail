@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign,randomBytes} from 'node:crypto';
+import worker,{box,eligible,validate,mailbox,assistant} from '../workers/private/index.mjs';
+const origin='https://alicemail.alicelabs.space';
+const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+const env={OWNER:'owner@example.com',ACCESS_AUD:'test-aud',ISSUER:'https://test.example.com',MASTER:randomBytes(32).toString('base64')};
+const fakeStore=()=>{
+  const items=new Map();
+  return {
+    get:key=>items.get(key),head:key=>items.get(key),delete:key=>items.delete(key),
+    put(key,text,{onlyIf}={}){
+      const old=items.get(key);
+      if(onlyIf?.etagMatches&&old?.etag!==onlyIf.etagMatches||onlyIf?.etagDoesNotMatch==='*'&&old)return null;
+      const row={etag:crypto.randomUUID(),text:async()=>text,json:async()=>JSON.parse(text)};
+      items.set(key,row);return row;
+    }
+  };
+};
+function token(fields={}){
+  const body=encode({alg:'RS256',kid:'test'})+'.'+encode({email:env.OWNER,aud:[env.ACCESS_AUD],iss:env.ISSUER,exp:Date.now()/1000+600,sub:'uid',...fields});
+  return body+'.'+sign('sha256',Buffer.from(body),privateKey).toString('base64url');
+}
+function fixture(t){
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url===env.ISSUER+'/cdn-cgi/access/certs')return Response.json({keys:[{kid:'test',...publicKey.export({format:'jwk'})}]});
+    if(url.includes('oauth2.googleapis.com'))return Response.json({access_token:'fixture-access',refresh_token:'fixture-refresh'});
+    if(url.endsWith('/profile'))return Response.json({emailAddress:'team@example.com'});
+    throw Error('Unexpected network');
+  });
+  const e={...env,STORE:fakeStore(),GMAIL_ID:'test',GMAIL_SECRET:'fixture'};
+  e.STORE.put('initial.json',JSON.stringify({products:[],senders:[{email:'team@example.com',provider:'Gmail',id:'s'}]}));
+  const run=(path,data={},jwt=token(),override={})=>worker.fetch(new Request(origin+'/api/'+path,{method:'POST',
+    headers:{Origin:origin,'Cf-Access-Jwt-Assertion':jwt,'X-AliceMail':'1','Content-Type':'application/json',...override},body:JSON.stringify(data)}),e);
+  return {e,run};
+}
+test('Access, owner, expiry, audience and same-origin checks',async t=>{
+  const {run}=fixture(t);
+  for(const jwt of ['',token({email:'other@example.com'}),token({exp:1}),token({aud:['other']})])assert.equal((await run('load',{},jwt)).status,401);
+  assert.equal((await run('save',{},token(),{Origin:'https://outside.example.com'})).status,403);
+  assert.equal((await run('load')).status,200);
+});
+const good={email:'a@example.com',kind:'personal',list:'A',permission_date:'2025-01-01',permission_source:'form',permission_status:'granted'};
+test('Eligibility requires source, permission, past date and valid address',()=>{
+  assert(eligible(good));
+  for(const item of [{email:''},{kind:'unknown'},{permission_date:'2026-02-30'},{permission_date:'2999-01-01'},{permission_source:''},{permission_status:'pending'},
+    {suppressed:true},{hard_bounce:true},{complaint:true},{unsubscribed:true}])assert(!eligible({...good,...item}));
+});
+test('Encrypted persistent workspace and optimistic concurrency',async t=>{
+  const {e,run}=fixture(t),state=await (await run('load')).json();
+  const w=state.w;
+  w.contacts.push(good,{email:'',origin:'file.csv'},{...good,email:'team@example.com',kind:'corporate'});
+  w.campaigns.push({status:'Borrador',kind:'personal',audience:'A',eligibleCount:42});
+  w.designs.push({html:'á'.repeat(50000)});
+  assert.equal((await run('save',state)).status,200);
+  assert.equal((await run('save',state)).status,409);
+  assert(!(await e.STORE.get('workspace-v1').text()).includes('example.com'));
+  const result=await (await run('load')).json();
+  assert.equal(result.w.campaigns[0].eligibleCount,1);assert.equal(result.w.contacts[1].permission_status,'pending');
+  assert.equal(result.w.contacts[1].origin,'file.csv');assert.equal(result.w.designs[0].html.length,50000);
+  result.w.campaigns[0].status='En curso';assert.equal((await run('save',result)).status,400);
+});
+test('Suppressions persist across duplicate imports',async t=>{
+  const {run}=fixture(t),{w}=await (await run('load')).json(),old={contacts:[{...good,unsubscribed:true}]};
+  assert.throws(()=>validate(w,old));w.contacts.push({...good});validate(w,old);assert(!eligible(w.contacts[0]));
+  w.contacts.push({...good});assert.throws(()=>validate(w,old));
+});
+test('OAuth PKCE, single-use callback, encrypted tokens and disconnect',async t=>{
+  const {e,run}=fixture(t),params={email:'team@example.com',provider:'Gmail'};
+  const auth=new URL((await (await run('start',params)).json()).url);
+  assert.equal(auth.searchParams.get('code_challenge_method'),'S256');
+  const callback=()=>worker.fetch(new Request(origin+'/api/callback?code=test&state='+auth.searchParams.get('state'),{headers:{'Cf-Access-Jwt-Assertion':token()}}),e);
+  assert.equal((await callback()).status,303);assert.equal((await callback()).status,400);
+  const status=await (await run('status')).json();
+  assert(status.boxes[0].linked);assert(!JSON.stringify(status).includes('fixture-'));
+  assert.equal((await run('mail',{...params,op:'check'})).status,200);
+  await run('disconnect',params);assert.equal((await run('mail',{...params,op:'check'})).status,401);
+});
+test('No outbound mail action, no unregistered mailbox, no emails sent to the model',async t=>{
+  const {run}=fixture(t);
+  await assert.rejects(mailbox(env,{email:'a@example.com',provider:'Microsoft',op:'send'}));
+  assert.equal((await run('mail',{email:'other@example.com',provider:'Gmail',op:'list'})).status,400);
+  await assert.rejects(assistant({AI:{}},{step:'write',brief:good.email}),/direcciones/);
+});
+test('Token records are bound to storage key',async()=>{
+  const e={...env,STORE:fakeStore()};e.STORE.put('b',await box(e,'a',{token:'demo'}));await assert.rejects(box(e,'b'));
+});

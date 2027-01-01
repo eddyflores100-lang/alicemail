@@ -1,0 +1,452 @@
+'use strict';
+const privateOrigin='https://alicemail.alicelabs.space', isPrivate=location.origin===privateOrigin;
+const kinds=[['personal','Personal'],['corporate','Corporativo']];
+const typeName=k=>kinds.find(a=>a[0]===k)?.[1]||'Sin clasificar';
+const validMail=s=>typeof s==='string'&&s.length<255&&/^[^\s@<>]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(s);
+const recipients=c=>data.contacts.filter(x=>c.audience&&x.list===c.audience&&x.kind===c.kind&&eligible(x));
+let loaded=false,revision,queue=Promise.resolve(),lastChange=0,dirty=false,kindFilter='',copyFrom;
+let statusInfo,boxId='',messages=[],verified=new Set(),resourcesList=[],signals=[],termUsed='',proposal,selectedProduct=0,targetId='';
+function reach(){
+  $('#reach').textContent=recipients({kind:val('campaignKind'),audience:val('campaignAudience')}).length+' contactos elegibles';
+}
+async function request(path,params={}){
+  if(!isPrivate)throw Error('Abre Mi espacio para usar este servicio.');
+  let r;
+  try{
+    r=await fetch('/api/'+path,{method:'POST',redirect:'error',cache:'no-store',
+      headers:{'Content-Type':'application/json','X-AliceMail':'1'},body:JSON.stringify(params)});
+  }catch{throw Error('Comprueba la red o vuelve a identificarte en otra pestaña.')}
+  if(!r.headers.get('content-type')?.includes('application/json'))throw Error('Sesión caducada o servicio no disponible.');
+  const result=await r.json();
+  if(!r.ok)throw Error(result.error||'Fallo de conexión.');
+  return result;
+}
+async function boot(){
+  if(isPrivate){
+    $('#pageContent').innerHTML=note('Abriendo tu espacio privado…');
+    try{
+      const {w,etag}=await request('load');
+      Object.assign(own,w);revision=etag;
+    }catch(e){
+      $('#pageContent').innerHTML=note(esc(e.message)+' <a href="/">Volver a entrar</a>');return;
+    }
+  }
+  loaded=true;route=currentRoute();render();
+}
+function queueSave(){
+  if(!isPrivate||!loaded)return;
+  const version=++lastChange,snapshot=structuredClone(own),bar=$('#sync');
+  dirty=true;bar.hidden=false;bar.textContent='Guardando…';
+  queue=queue.then(async()=>{
+    try{
+      revision=(await request('save',{w:snapshot,etag:revision})).etag;
+      if(lastChange!==version)return;
+      dirty=false;bar.hidden=true;toast('Guardado en tu espacio privado.');
+    }catch(e){
+      if(lastChange===version)bar.innerHTML='Sin guardar · '+esc(e.message)+' '+btn('Reintentar','retry','small');
+    }
+  });
+}
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}});
+window.addEventListener('pageshow',e=>{if(isPrivate&&e.persisted)location.reload()});
+const creds=s=>({provider:s.provider,email:s.email});
+const boxStatus=s=>statusInfo?.boxes.find(b=>b.email===s.email);
+const boxName=s=>s.provider==='Microsoft'?'Outlook / Hotmail':s.provider;
+const external=(url,label)=>safeURL(url)?`<a class="more" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${esc(label)} ${icon('ArrowUpRight',15)}</a>`:esc(label);
+function safeURL(s){
+  try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}
+}
+function afterRender(){
+  const node=$('#services');
+  if(node&&!example)refreshStatus(node);
+}
+async function refreshStatus(node){
+  try{
+    await queue;
+    const info=await request('status');
+    if(!node.isConnected)return;
+    statusInfo=info;
+    node.innerHTML=route==='tools'?toolCards():senderCards();
+  }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'))}
+}
+function senders(){
+  return head('Buzones',btn('Bandeja','go:inbox','','Inbox')+btn('Añadir buzón','add-sender','primary','Plus'),
+    example?'Abre Mi espacio para registrar un buzón y consultar DNS.':'Autoriza cada cuenta una vez. Usa Probar para comprobar que el proveedor aún acepta la conexión.')+
+    `<div id="services" class="tiles">${example?senderCards():note('Consultando conexiones…')}</div>`;
+}
+function senderCards(){
+  return data.senders.map((s,i)=>{
+    const b=boxStatus(s),ok=verified.has(s.email)&&b?.linked;
+    return `<article class="card"><div class="panel-title"><span class="tile tone${i%4}">${icon('Mail')}</span>
+      <span class="badge ${ok?'green':'amber'}">${example?'Ejemplo':ok?'Verificado':b?.linked?'Vinculado':b?.ready?'Por autorizar':'Falta configurar'}</span></div>
+      <h2>${esc(s.name)}</h2><p>${esc(s.email)}</p><small>${esc(boxName(s))}</small>
+      <div class="actions">${b?.linked?btn('Probar','check:'+s.id,'small primary')+btn('Abrir','openbox:'+s.id,'small')+
+      (s.provider!=='Hostinger'?btn('Desvincular','unlink:'+s.id,'small'):''):btn(b?.ready?'Autorizar':'Configurar','link:'+s.id,'small primary')}
+      ${btn('DNS','dns:'+s.id,'small','ShieldCheck')}</div></article>`;
+  }).join('')||empty('Mail','Registra un buzón');
+}
+function addSender(){
+  if(example)return workspace();
+  showModal('Añadir buzón',`<div class="fields">${field('Correo','senderEmail','','email',true)}
+    ${selectField('Proveedor','senderProvider',[['Gmail','Gmail / Google Workspace'],['Microsoft','Hotmail / Outlook'],['Hostinger','Hostinger']],'Hostinger','')}
+    ${field('Nombre opcional','senderName')}</div>${note('Sin contraseñas en AliceMail. Después del registro podrás autorizar el acceso individual.')}`,'sender-save','Registrar');
+  $('#senderEmail').oninput=()=>{
+    const domain=val('senderEmail').split('@')[1]||'';
+    $('#senderProvider').value=/^gmail\./i.test(domain)?'Gmail':/^(outlook|hotmail|live|msn)\./i.test(domain)?'Microsoft':'Hostinger';
+  };
+}
+function saveSender(){
+  const email=val('senderEmail').toLowerCase();
+  if(!validMail(email))return toast('Revisa el correo.');
+  if(data.senders.some(s=>s.email===email))return toast('El buzón ya existe.');
+  data.senders.push({id:id(),name:val('senderName')||email.split('@')[0],email,provider:val('senderProvider')});
+  finish('Registrado','senders');
+}
+function connections(){
+  return head('Conexiones',btn('Actualizar','refresh','','RefreshCw'), 'Consulta productos, proyectos publicados y diseños. Los agentes no tienen acceso a publicar cambios externos.')+
+    `<div id="services" class="tiles">${example?toolCards():note('Consultando servicios…')}</div>`;
+}
+const toolDescriptions={GitHub:'Repositorios públicos y páginas de proyecto',Canva:'Diseños recientes y enlace a Canva',Cloudflare:'Sitios de Cloudflare Pages',Gumroad:'Catálogo publicado y compras acumuladas'};
+function toolCards(){
+  return Object.entries(toolDescriptions).map(([p,desc],i)=>{
+    const item=statusInfo?.tools[p];
+    return `<article class="card"><div class="panel-title"><span class="tile tone${i}">${icon(['FileCode2','Paintbrush','Globe2','Tag'][i])}</span>
+    <span class="badge ${item?.linked?'green':'amber'}">${example?'Ejemplo':item?.linked?'Vinculado':item?.ready?'Por autorizar':'Falta configurar'}</span></div>
+    <h2>${p}</h2><p>${desc}</p><div class="actions">${item?.linked?btn('Consultar','resources:'+p,'small primary')+
+    (['Canva','GitHub'].includes(p)?btn('Desvincular','unlink:'+p,'small'):''):btn(item?.ready?'Autorizar':'Configurar','link:'+p,'small primary')}</div></article>`;
+  }).join('');
+}
+function setup(p,b){
+  const names=b?.secret||({Cloudflare:'PAGES_TOKEN',Gumroad:'GUMROAD_TOKEN'})[p];
+  const prefix=p.toUpperCase();
+  showModal('Configurar '+p,`<p>En Cloudflare, abre el Worker <b>alicemail-private-v1</b> y agrega como secretos</p>
+    <pre>${esc(names||prefix+'_ID\n'+prefix+'_SECRET')}</pre>
+    ${names?note('Usa el token de API del proveedor con el menor permiso posible. No uses una contraseña.'):`<p>Registra esta URL de retorno en la aplicación OAuth de ${esc(p)}</p><pre>${esc(statusInfo.callback)}</pre>`}
+    <p>Al terminar, actualiza las conexiones y autoriza la cuenta.</p>
+    ${external('https://github.com/eddyflores100-lang/alicemail/blob/cloudflare-rust-v2/docs/ALICEMAIL-PRIVADO.md','Guía de conexión')}`,'refresh','Actualizar');
+}
+function inbox(){
+  return head('Bandeja',btn('Gestionar buzones','go:senders','','Settings'), 'Últimos 15 mensajes de la bandeja de entrada. Los posibles rebotes y respuestas se identifican por el asunto y las cabeceras disponibles.')+
+    `<section class="card"><div class="toolbar">
+    <select id="mailbox" aria-label="Buzón">${options(data.senders.map(s=>[s.id,s.email]),boxId,'Elige un buzón')}</select>
+    <select id="mailFilter" aria-label="Tipo de mensaje">${options(['Posible respuesta','Posible rebote','Otro'],'','Todos los mensajes')}</select>
+    ${btn('Leer bandeja','readbox','primary','RefreshCw')}</div><div id="messages">${empty('Inbox',example?'Entra a Mi espacio para consultar tu correo.':'Elige el buzón y pulsa Leer bandeja.')}</div></section>`;
+}
+function messageRows(){
+  const filter=val('mailFilter');
+  $('#messages').innerHTML=`<div class="choices">${messages.map((m,i)=>filter&&m.type!==filter?'':`<button data-action="message:${i}">${icon(m.unread?'Mail':'MailOpen')}
+    <span><b>${esc(m.subject||'(Sin asunto)')}</b><small>${esc(m.from)} · ${dateText(m.date,true)} · ${esc(m.type)}</small></span></button>`).join('')||empty('Inbox','Sin mensajes en este filtro')}</div>`;
+}
+let loadTicket=0;
+async function readBox(){
+  const s=find('senders',val('mailbox')),el=$('#messages'),ticket=++loadTicket;
+  if(!s)return toast('Elige un buzón.');
+  boxId=s.id;el.textContent='Consultando…';messages=[];
+  try{
+    const {items}=await request('mail',{...creds(s),op:'list'});
+    if(ticket!==loadTicket||!el.isConnected)return;
+    verified.add(s.email);messages=items;messageRows();
+  }catch(e){verified.delete(s.email);if(el.isConnected&&ticket===loadTicket)el.innerHTML=note(esc(e.message)+' '+moreLink('senders','Revisar conexión'))}
+}
+function editContact(c){
+  showModal('Revisar registro',`<div class="fields">${field('Correo','updateMail',c.email,'email',true)}
+    ${selectField('Público','updateKind',kinds,c.kind)}
+    ${selectField('Permiso','updateStatus',[['pending','Pendiente'],['granted','Documentado'],['blocked','Excluir']],c.suppressed?'blocked':c.permission_status,'')}
+    ${field('Fuente del permiso','updateSource',c.permission_source)}${field('Fecha del permiso','updateDate',c.permission_date,'date')}</div>
+    ${note('Las bajas, quejas, exclusiones y rebotes definitivos permanecen bloqueados.')}`,'revise-save:'+c.id);
+  if(validMail(c.email))$('#updateMail').readOnly=true;
+}
+function updateContact(c){
+  const email=val('updateMail').toLowerCase();
+  if(email&&(!validMail(email)||data.contacts.some(x=>x!==c&&x.email===email)))return toast('Correo no válido o duplicado.');
+  const item={...c,email,kind:val('updateKind'),permission_source:val('updateSource'),permission_date:val('updateDate'),
+    permission_status:val('updateStatus'),suppressed:c.suppressed||val('updateStatus')==='blocked'};
+  if(item.permission_status==='granted'&&!eligible(item))return toast('Hay una exclusión o falta evidencia válida.');
+  Object.assign(c,item);contactPage=0;finish('Registro revisado','audiences');
+}
+
+function catalog(){
+  return head('Productos y mercado',btn('Preparar lote','batch','','Layers')+btn('Conexiones','go:tools','','Link')+btn('Añadir producto','product','primary','Plus'))+
+    `<div class="columns"><section class="card work"><h2>Catálogo · ${num(data.products.length)}</h2>
+    <p>${data.asOf?'Gumroad · 30 días hasta el '+dateText(data.asOf,true)+'. Se distinguen compras y descargas gratuitas.':'Prepara una campaña por producto o página.'}</p>
+    <div class="toolbar"><input type="search" id="productSearch" placeholder="Buscar producto o marca" aria-label="Buscar producto">
+    <select id="order" aria-label="Orden"><option value="sales">Más ventas</option><option value="downloads">Más descargas gratuitas</option><option value="name">Nombre</option></select></div>
+    <div class="scroll-list" id="productRows">${productRows()}</div></section>
+    <section class="card work"><div class="panel-title"><h2>Investigar mercado</h2>${icon('Globe2')}</div>
+    <p>Consulta interés en tecnología. Solo el término de búsqueda se comparte con Hacker News y npm. Estas señales no miden ventas.</p>
+    ${field('Término público','marketTerm',termUsed,'search',true,'Ej. booking software')}
+    ${btn('Investigar','market','primary','Search')}<div id="research">${signalRows()}</div>
+    ${data.brands?.length?`<h2>Marcas de AliceLabs</h2><p>Selecciona la marca y agrega el enlace oficial del producto o tu URL de afiliado.</p>
+    <div class="scroll-list">${data.brands.map((b,i)=>`<div class="product-row"><div><b>${esc(b.name)}</b><small>${esc(b.source)}</small></div>${btn('Añadir oferta','brand:'+i,'small')}</div>`).join('')}</div>`:''}</section></div>`;
+}
+function productRows(q='',sort='sales'){
+  return data.products.map((p,i)=>({...p,i})).filter(p=>matches(q,p.name,p.brand,p.source))
+    .sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):(b[sort]??-1)-(a[sort]??-1)).map(p=>`<div class="product-row">
+      <div>${external(p.url,p.name)}<small>${esc(p.brand)} · ${esc(p.source)} · ${p.sales!=null?esc(p.sales)+' ventas':'Sin datos de ventas'}${p.downloads?' · '+num(p.downloads)+' gratis':''}</small></div>
+      ${btn('Crear','plan:'+p.i,'small','Sparkles')}</div>`).join('')||empty('Tag','Sin productos');
+}
+function signalRows(){
+  return signals.map(x=>`<div class="product-row"><div>${external(x.url,x.name)}<small>${esc(x.source)} · ${esc(x.signal)}</small></div></div>`).join('');
+}
+function productDialog(p={}){
+  showModal('Añadir al catálogo',`<div class="fields">${field('Producto o página','productName',p.name)}${field('Marca','productBrand',p.brand)}
+    ${field('URL pública de destino','productUrl',p.url,'url',true)}
+    ${selectField('Relación','productRelation',['Propio','Partner','Afiliado'],p.source||'Propio','')}
+    ${field('Descripción y beneficio comprobable','productBenefit','','textarea',true)}</div>
+    ${note('Confirma que la dirección se puede compartir públicamente. Los enlaces de afiliados incluirán un aviso.')}`,'product-save');
+}
+const styles=[['ocean','Océano · Azul'],['plum','Ciruela · Violeta'],['amber','Ámbar · Cobre']];
+const steps=['Presentación','Caso de uso','Seguimiento'];
+const designText=d=>(d?.html||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,380);
+function agents(){
+  const drafts=data.campaigns.filter(c=>c.example==null);
+  return head('Agentes IA',btn('Ver productos','go:catalog','','Tag'))+
+    `<div class="columns"><section class="card work"><div class="panel-title"><h2>Alice Orchestrator</h2><span class="badge blue">3 pasos</span></div>
+    <p>Analiza la oferta, redacta tres correos y revisa la página de destino. Puedes hacer cambios antes de guardar.</p>
+    <div class="fields">
+    ${selectField('Producto o página','agentProduct',data.products.map((p,i)=>[String(i),p.brand+' · '+p.name]),String(selectedProduct),'',true)}
+    ${selectField('Borrador para rehacer','agentTarget',drafts.map(c=>[c.id,c.name]),targetId,'Crear campaña nueva',true)}
+    ${selectField('Público','agentKind',kinds,find('campaigns',targetId)?.kind||'corporate','')}
+    ${selectField('Lista','agentList',contactLists(),find('campaigns',targetId)?.audience,'Sin asignar')}
+    ${field('País o región','agentCountry','Ecuador')}
+    ${selectField('Idioma','agentLang',['Español','Inglés','Portugués'],'Español','')}
+    ${field('Objetivo, cambios y resultados conocidos','agentGoal',find('campaigns',targetId)?.goal||'Conseguir visitas calificadas y respuestas por correo.','textarea',true)}
+    </div>
+    ${signals.length?`<label><input id="withSignals" type="checkbox"> Incluir señales de «${esc(termUsed)}»</label>`:''}
+    <small>${example?'La demo permite probar una plantilla sin IA.':'Workers AI recibirá la oferta, el objetivo, las señales seleccionadas y el texto del borrador. Evita datos personales o secretos.'}</small>
+    <div class="actions">${btn(example?'Acceder a IA':'Analizar y redactar',example?'own':'generate','primary','Sparkles')}${btn('Usar plantilla','template')}</div></section>
+    <section class="card work" id="proposal">${stepsPanel()}</section></div>`;
+}
+function stepsPanel(n=-1){
+  return '<h2>Secuencia de trabajo</h2>'+[['ChartLine','Análisis','Mercado, público y objetivo de conversión'],['SquarePen','Redacción','Tres mensajes con una sola acción por correo'],['Paintbrush','Revisión','Estilo, claridad y página de destino']].map(([ic,title,hint],i)=>`<div class="product-row"><span class="tile tone${i}">${icon(ic)}</span><div><b>${title}</b><small>${hint}</small></div>${n===i?'<span class="badge green">En curso</span>':n>i?icon('Check'):''}</div>`).join('')+note('Los cambios se guardan como borrador. No se publica la página ni se envían correos.');
+}
+function template(p){
+  const product=p.name;
+  return {headline:product,landing:p.benefit||'Conoce las funciones de '+product+' y revisa si se ajustan a tu trabajo.',style:'ocean',
+    emails:[{subject:product+' de '+p.brand,body:p.benefit||'¿Estás comparando opciones? Te comparto la información de '+product+' para que puedas revisarla a tu ritmo.',cta:'Conocer el producto'},
+    {subject:'¿Encaja '+product+' en tu proceso?',body:'Elige una tarea que tu equipo repita cada semana. Compara los pasos que requiere hoy con las funciones de '+product+'. ¿Qué parte te gustaría simplificar?',cta:'Revisar las funciones'},
+    {subject:'Una última nota sobre '+product,body:'Si aún tienes dudas sobre '+product+', responde a este correo con tu caso. Podemos orientarte por escrito.',cta:'Volver a la página'}]};
+}
+async function generate(useAI){
+  const out=$('#proposal'),form=$('#agentProduct').closest('section');
+  if(form.inert)return;
+  const product=data.products[Number(val('agentProduct'))],old=find('campaigns',val('agentTarget'));
+  if(!product||!safeURL(product.url))return toast('Añade un producto con URL pública HTTPS.');
+  const kind=val('agentKind'),audience=val('agentList'),goal=val('agentGoal');
+  const info={product,old,kind,audience,goal,country:val('agentCountry'),lang:val('agentLang')};
+  const brief=JSON.stringify({producto:product.name,marca:product.brand,beneficio:product.benefit,ventas:product.sales,descargasGratis:product.downloads,
+    corte:data.asOf,pais:info.country,idioma:info.lang,objetivo:goal,publico:typeName(kind),elegibles:recipients(info).length,
+    textoAnterior:old?[...(old.sequence||[{designId:old.emailDesign}]).map(m=>designText(find('designs',m.designId))),designText(find('designs',old.landingDesign))]:[],
+    mercado:$('#withSignals')?.checked?signals.slice(0,4).map(x=>[x.name,x.signal]):[]});
+  let draft=template(product),analysis='Plantilla en español · sin IA. Revisa el contenido y adapta el caso de uso antes de guardar.',source='Plantilla';
+  form.inert=true;
+  try{
+    if(useAI){
+      out.innerHTML=stepsPanel(0);
+      const a=await request('agent',{step:'analyze',brief});
+      if(!out.isConnected)return;
+      out.innerHTML=stepsPanel(1);
+      const d=await request('agent',{step:'write',brief:brief.slice(0,3300)+'\n'+a.analysis.slice(0,1200)});
+      if(!out.isConnected)return;
+      draft=d.draft;analysis=a.analysis;source='IA · sin revisión';
+      out.innerHTML=stepsPanel(2);
+      draft=(await request('agent',{step:'review',brief:info.lang+' · '+goal.slice(0,250)+'\n'+JSON.stringify(draft)})).draft;
+      source='IA · revisado';
+    }
+  }catch(e){analysis+=' '+e.message}
+  finally{form.inert=false}
+  if(!out.isConnected)return;
+  proposal={...info,draft,analysis,source};
+  out.innerHTML=proposalHTML();out.scrollIntoView({block:'nearest'});
+}
+function proposalHTML(){
+  const {product,draft,analysis,kind,audience,old,source}=proposal;
+  return `<div class="panel-title"><h2>${esc(product.name)}</h2><span class="badge blue">${source}</span></div>
+    <p>${esc(analysis)}</p>${note(typeName(kind)+' · '+esc(audience||'Sin lista')+' · '+recipients(proposal).length+' elegibles. Para cambiar el público, vuelve a generar.')}
+    ${draft.emails.map((m,i)=>`<details ${i?'':'open'}><summary>Día ${[1,4,8][i]} · ${steps[i]}</summary>
+    ${field('Asunto','sub'+i,m.subject)}${field('Mensaje','msg'+i,m.body,'textarea')}${field('Botón','cta'+i,m.cta||'Ver detalles')}
+    ${selectField('Buzón propuesto','from'+i,data.senders.map(s=>s.email),old?.sequence?.[i]?.sender||old?.sender,'Sin asignar')}</details>`).join('')}
+    ${field('Título de la página','headline',draft.headline)}${field('Texto de la página','landing',draft.landing,'textarea')}
+    ${selectField('Estilo','look',styles,draft.style,'')}
+    <div class="actions">${btn('Vista previa','preview') }${btn(old?'Sustituir «'+esc(old.name)+'»':'Guardar secuencia','accept','primary')}</div>`;
+}
+function materialize(draft){
+  const input=k=>draft?draft[k]:val(k);
+  const {product}=draft||proposal;
+  const [color,bg]=({ocean:['#1757a8','#eef6ff'],plum:['#713887','#f9efff'],amber:['#984010','#fff4df']})[input('look')];
+  const html=(title,content,cta,mail)=>`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:${bg};font:16px/1.6 Arial,sans-serif;color:#182639;padding:6%">
+    <div style="max-width:600px;margin:auto;background:#fff;border-top:6px solid ${color};border-radius:18px;padding:7%">
+    <b style="color:${color}">${esc(product.brand)}</b><h1 style="line-height:1.2;font-size:${mail?25:36}px">${esc(title)}</h1>
+    <p>${esc(content).replaceAll('\n','<br>')}</p><p style="margin:32px 0"><a style="display:inline-block;padding:13px 22px;border-radius:9px;color:#fff;background:${color};text-decoration:none" href="${esc(product.url)}">${esc(cta)}</a></p>
+    ${product.source==='Afiliado'?'<p><small>AliceLabs puede recibir una comisión por las compras desde este enlace.</small></p>':''}
+    ${mail?'<p><a href="{{unsubscribe_url}}">Darme de baja</a></p>':''}</div></body></html>`;
+  if(!input('headline')||!input('landing')||steps.some((_,i)=>!input('sub'+i)||!input('msg'+i)||!input('cta'+i)))throw Error('Completa los tres correos y la página de destino.');
+  return [...steps.map((_,i)=>html(input('sub'+i),input('msg'+i),input('cta'+i),true)),html(input('headline'),input('landing'),input('cta0'),false)];
+}
+function acceptProposal(draftInputs){
+  const input=k=>draftInputs?draftInputs[k]:val(k);
+  const {product,old,kind,audience,goal,analysis,country,source}=draftInputs||proposal;
+  const now=new Date().toISOString(),name=product.name+' · '+(country||'General');
+  const designs=materialize(draftInputs).map((html,i)=>({id:id(),kind:i===3?'landing_page':'email',html,version:1,name:name+' · '+(steps[i]||'Página'),created:now,updated:now}));
+  const sequence=steps.map((_,i)=>({day:[1,4,8][i],subject:input('sub'+i),sender:input('from'+i),designId:designs[i].id}));
+  const draft={id:old?.id||id(),created:old?.created||now,updated:now,kind,audience,goal,sequence,analysis,source,name,status:'Borrador',
+    productUrl:product.url,landingDesign:designs[3].id,emailDesign:sequence[0].designId,sender:sequence[0].sender};
+  data.designs.push(...designs);
+  if(old){const {previous,...snapshot}=old;draft.previous=snapshot;data.campaigns[data.campaigns.indexOf(old)]=draft}
+  else data.campaigns.push(draft);
+  if(draftInputs)return;
+  proposal=null;targetId='';finish('Secuencia guardada','campaigns');
+}
+function batchDialog(){
+  showModal('Preparar varias campañas',`${note('Cada producto genera un borrador independiente, tres correos y una página con plantilla en español. Puedes revisarlos en Agentes IA.')}
+    <div class="fields">${selectField('Público','batchType',kinds,'corporate','')}
+    ${selectField('Lista','batchList',contactLists(),'','Sin asignar')}
+    ${field('País','batchCountry','Ecuador')}${selectField('Estilo','batchStyle',styles,'ocean','')}
+    ${selectField('Buzón propuesto','batchFrom',data.senders.map(s=>s.email),'','Sin asignar',true)}</div>
+    <p>${btn('Seleccionar todos','batch-all','small')} ${btn('Limpiar','batch-clear','small')}</p>
+    <div class="scroll-list work" id="batchRows">${data.products.map((p,i)=>`<label><input type="checkbox" value="${i}"> ${esc(p.brand+' · '+p.name)}</label>`).join('')}</div>`,'batch-save','Crear borradores');
+}
+function batchSave(){
+  const items=$$('#batchRows input:checked').map(el=>data.products[Number(el.value)]);
+  if(!items.length||!items.every(p=>safeURL(p.url)))return toast('Selecciona productos con URL válida.');
+  const before=data.designs.length,previous=data.campaigns.length;
+  for(const product of items){
+    const t=template(product);
+    const args={product,kind:val('batchType'),country:val('batchCountry'),audience:val('batchList'),goal:'Revisar la oferta de '+product.name,
+      analysis:'Plantilla por producto. Verifica detalles, enlaces y destinatarios.',source:'Plantilla',headline:t.headline,landing:t.landing,look:val('batchStyle')};
+    t.emails.forEach((m,i)=>Object.assign(args,{['msg'+i]:m.body,['cta'+i]:m.cta,['sub'+i]:m.subject,['from'+i]:val('batchFrom')}));
+    acceptProposal(args);
+  }
+  if(JSON.stringify(data).length>5900000){
+    data.designs.length=before;data.campaigns.length=previous;
+    return toast('El lote excede la capacidad del espacio. Selecciona menos productos.');
+  }
+  finish('Borradores creados','campaigns');
+}
+function viewSequence(c){
+  showModal(c.name,`<p>${esc(c.analysis)}</p>${note(recipients(c).length+' contactos elegibles. Días sugeridos, sin programación de envíos.')}
+    <div class="choices">${c.sequence.map(m=>`<button data-action="edit-design:${esc(m.designId)}"><span>Día ${esc(m.day)} · ${esc(m.subject)}<small>${esc(m.sender||'Sin asignar')}</small></span>${icon('SquarePen')}</button>`).join('')}</div>
+    <div class="actions">${btn('Editar página','edit-design:'+c.landingDesign)}${c.previous?btn('Restaurar anterior','restore:'+c.id):''}</div>`);
+}
+
+async function privateAction(act,key){
+  const s=find('senders',key),c=find('campaigns',key),contact=find('contacts',key),p=s?.provider||key;
+  const params=s?creds(s):{provider:p};
+  if(example&&['link','check','readbox','openbox','market','dns','generate','resources'].includes(act))return workspace();
+  switch(act){
+    case 'retry':return queueSave();
+    case 'refresh':closeModal();return render();
+    case 'revise':return editContact(contact);
+    case 'revise-save':return updateContact(contact);
+    case 'link':{
+      const state=s?boxStatus(s):statusInfo.tools[p];
+      if(!state?.ready||p==='Hostinger')return setup(p,state);
+      await queue;
+      if(dirty)return toast('Guarda los cambios antes de autorizar.');
+      return location.assign((await request('start',params)).url);
+    }
+    case 'unlink':return showModal('Desvincular',note('Se eliminará el acceso guardado de '+esc(s?.email||p)+' en AliceMail. También puedes revocarlo desde el proveedor.'),'disconnect:'+key,'Desvincular');
+    case 'disconnect':await request('disconnect',params);verified.delete(s?.email);closeModal();return render();
+    case 'check':{
+      verified.delete(s.email);
+      try{
+        const result=await request('mail',{...params,op:'check'});
+        if(result.ok)verified.add(s.email);
+        toast(result.ok?'Conexión comprobada.':'El buzón no coincide.');
+      }finally{if(route==='senders')render()}
+      return;
+    }
+    case 'dns':return showModal('DNS · '+s.email.split('@')[1],field('Selector DKIM','selector',p==='Hostinger'?'hostingermail-a':p==='Microsoft'?'selector1':'google')+
+      note('Ajusta el selector al que aparece en la firma DKIM de tu correo. La consulta lee los registros públicos y no modifica DNS.')+'<div id="dnsResult"></div>','lookup:'+key,'Consultar');
+    case 'lookup':{
+      const el=$('#dnsResult');el.textContent='Consultando…';
+      const result=await request('dns',{...params,selector:val('selector')});
+      el.innerHTML=['spf','dkim','dmarc'].map(k=>`<h3>${k.toUpperCase()}</h3><pre>${esc(result[k])}</pre>`).join('')+note('La existencia de un registro no confirma la autenticación de un mensaje.');return;
+    }
+    case 'openbox':boxId=key;go('inbox');return readBox();
+    case 'readbox':return readBox();
+    case 'message':{
+      const m=messages[key],b=find('senders',boxId);
+      showModal(m.subject||'Mensaje','<p id="reading">Abriendo mensaje…</p>');
+      const el=$('#reading');
+      try{
+        const r=await request('mail',{...creds(b),op:'message',id:m.id});
+        if(!el.isConnected)return;
+        showModal(m.subject||'Mensaje',`<p>${esc(m.from)}</p><details><summary>Autenticación declarada</summary><pre>${esc(r.auth||'Cabecera no disponible')}</pre></details><pre>${esc(r.body||'Sin texto disponible')}</pre>`,'flag:'+key,m.unread?'Marcar leído':'Marcar no leído');
+      }catch(e){el.textContent=e.message}
+      return;
+    }
+    case 'flag':{
+      const m=messages[key],read=m.unread;
+      await request('mail',{...creds(find('senders',boxId)),op:'flag',id:m.id,read});m.unread=!read;
+      if(messages[key]===m&&$('#messages')){closeModal();messageRows()}return;
+    }
+    case 'resources':{
+      showModal(p,'<p id="resources">Cargando…</p>');
+      const el=$('#resources'),result=await request('resources',params);
+      if(!el.isConnected)return;
+      resourcesList=result.items;
+      el.innerHTML=resourcesList.map((x,i)=>`<span class="product-row"><span>${external(x.url,x.name)}${x.sales!=null?' · '+esc(x.sales)+' compras acumuladas':''}</span>
+        ${p==='Canva'?'':btn('Añadir','add-resource:'+i,'small')}</span>`).join('')||'Sin resultados.';return;
+    }
+    case 'add-resource':return productDialog(resourcesList[key]);
+    case 'batch-all':case 'batch-clear':return $$('#batchRows input').forEach(x=>x.checked=act==='batch-all');
+    case 'batch':return batchDialog();
+    case 'batch-save':return batchSave();
+    case 'brand':return productDialog({brand:data.brands[key].name,source:data.brands[key].source});
+    case 'product':return productDialog();
+    case 'product-save':{
+      const name=val('productName'),url=val('productUrl'),brand=val('productBrand');
+      if(!name||!brand||!safeURL(url))return toast('Completa nombre, marca y URL HTTPS.');
+      if(data.products.some(x=>x.url===url))return toast('Este enlace ya está registrado.');
+      data.products.unshift({name,url,brand,source:val('productRelation'),benefit:val('productBenefit'),sales:null});selectedProduct=0;
+      finish('Producto añadido.','catalog');return;
+    }
+    case 'market':{
+      const term=val('marketTerm'),el=$('#research');
+      if(term.length<2||term.includes('@'))return toast('Indica un término público, sin correos.');
+      el.textContent='Consultando fuentes…';
+      try{
+        const r=await request('market',{term});
+        if(!el.isConnected)return;
+        signals=r.items;termUsed=term;
+        el.innerHTML=(r.failed?note(r.failed+' fuente(s) no disponibles.'):'')+(signalRows()||'<p>Sin resultados.</p>')+(signals.length?moreLink('agents','Usar en Agentes IA'):'');
+      }catch(e){el.textContent=e.message}
+      return;
+    }
+    case 'plan':selectedProduct=Number(key);targetId='';return go('agents');
+    case 'redo':targetId=key;selectedProduct=Math.max(0,data.products.findIndex(x=>x.url===c.productUrl));return go('agents');
+    case 'generate':case 'template':return generate(act==='generate');
+    case 'preview':{
+      const views=materialize();
+      showModal('Vista previa',selectField('Diseño','viewChoice',[...steps,'Página de destino'].map((x,i)=>[String(i),x]),'0','')+'<iframe id="sampleFrame" title="Diseño" sandbox=""></iframe>');
+      const change=()=>{$('#sampleFrame').srcdoc=views[Number(val('viewChoice'))]};
+      $('#viewChoice').onchange=change;change();return;
+    }
+    case 'accept':return acceptProposal();
+    case 'sequence':return viewSequence(c);
+    case 'restore':data.campaigns[data.campaigns.indexOf(c)]=c.previous;finish('Versión anterior recuperada','campaigns');return;
+  }
+}
+document.addEventListener('input',e=>{
+  if(e.target.id==='productSearch')$('#productRows').innerHTML=productRows(val('productSearch'),val('order'));
+});
+document.addEventListener('change',e=>{
+  switch(e.target.id){
+    case 'mailFilter':messageRows();break;
+    case 'mailbox':loadTicket++;messages=[];$('#messages').textContent='Pulsa Leer bandeja.';break;
+    case 'order':$('#productRows').innerHTML=productRows(val('productSearch'),val('order'));break;
+    case 'agentTarget':{
+      const c=find('campaigns',val('agentTarget'));
+      if(c){
+        $('#agentGoal').value=c.goal;$('#agentKind').value=c.kind||'personal';$('#agentList').value=c.audience;
+        const idx=data.products.findIndex(x=>x.url===c.productUrl);
+        if(idx>=0)$('#agentProduct').value=String(idx);
+      }
+      break;
+    }
+  }
+  if(e.target.closest('#agentProduct, #agentTarget, #agentList, #agentKind, #agentCountry, #agentLang, #agentGoal, #withSignals')&&$('#proposal')){
+    proposal=null;$('#proposal').innerHTML=stepsPanel();
+  }
+});
