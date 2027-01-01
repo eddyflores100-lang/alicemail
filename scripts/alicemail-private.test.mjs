@@ -126,3 +126,29 @@ test('Gumroad catalog credential is never returned, accepts read-only calls and 
   assert.equal((await run('gumroad-connect',{op:'disconnect'})).status,200);
   assert.equal((await (await run('status')).json()).tools.Gumroad.linked,false);
 });
+
+test('Agent profile, single approval and key checks never expose credential',async t=>{
+  const {e,run}=fixture(t),credential='fixture-groq-credential-123456';
+  t.mock.method(globalThis,'fetch',async(url,opt)=>{
+    if(url.endsWith('/certs'))return Response.json({keys:[{kid:'test',...publicKey.export({format:'jwk'})}]});
+    assert.equal(url,'https://api.groq.com/openai/v1/models');
+    assert.equal(opt.method,'GET');assert.equal(opt.headers.Authorization,'Bearer '+credential);
+    return Response.json({data:[]});
+  });
+  assert.equal((await run('integrations',{op:'connect',id:'groq',credential})).status,403);
+  assert.equal((await run('integrations',{op:'profile',id:'groq',alias:'Ada',avatar:'mint'})).status,200);
+  assert.equal((await run('integrations',{op:'request_approve',id:'groq'})).status,200);
+  const x=await (await run('integrations',{op:'connect',id:'groq',credential})).json();
+  const agent=x.items.find(p=>p.id==='groq');assert.equal(agent.alias,'Ada');assert.equal(agent.avatar,'mint');assert.equal(agent.check.status,'catalog_reachable');assert(!JSON.stringify(x).includes(credential));
+  assert(!(await e.STORE.get('integration-registry-v1').text()).includes(credential));
+  const revoked=await (await run('integrations',{op:'revoke',id:'groq'})).json();assert.equal(revoked.items.find(p=>p.id==='groq').configured,false);
+});
+test('Commercial history is owner-only and independent from audiences',async t=>{
+  const {e,run}=fixture(t);
+  e.STORE.put('commercial-history-summary-v1.json',JSON.stringify({schema:1,crmCount:398,mailCount:546}));
+  e.STORE.put('commercial-history-crm-v1.json',JSON.stringify([{group:'Gumroad',name:'Fixture'},{group:'Hotmart',name:'Other'}]));
+  assert.equal((await run('commercial-history',{},token({email:'visitor@example.com'}))).status,401);
+  const rows=await (await run('commercial-history',{kind:'crm',group:'Gumroad'})).json();
+  assert.equal(rows.count,1);assert.equal(rows.items[0].name,'Fixture');
+  const {w}=await (await run('load')).json();assert.equal(w.contacts.length,0);
+});

@@ -110,17 +110,17 @@ const CATALOG = Object.freeze([
 export const providers = CATALOG.map(({id,name,role,auth,docs,cost})=>Object.freeze({id,name,role,auth,docs,cost}));
 export function transition(previous, action, now=Date.now()){
   const row = previous || {status:'not_requested'};
-  if(action==='request' && ['not_requested','rejected','revoked'].includes(row.status)) return {status:'pending',requestedAt:now};
+  if(action==='request' && ['not_requested','rejected','revoked'].includes(row.status)) return {...row,status:'pending',requestedAt:now};
   if(action==='approve' && row.status==='pending') return {...row,status:'approved',approvedAt:now,budgetUsd:0};
   if(action==='reject' && row.status==='pending') return {...row,status:'rejected',rejectedAt:now};
-  if(action==='revoke' && row.status==='approved') return {...row,status:'revoked',revokedAt:now};
+  if(action==='revoke' && row.status==='approved'){const {credential,check,...rest}=row;return {...rest,status:'revoked',revokedAt:now};}
   throw new Error('Transición no permitida');
 }
 export function inventory(state={}, env={}){
   return providers.map(p=>{
     const spec=CATALOG.find(x=>x.id===p.id), r=state[p.id]||{status:'not_requested'};
     return {...p,approval:r.status,requestedAt:r.requestedAt??null,approvedAt:r.approvedAt??null,
-      budgetUsd:0,configured: Boolean(spec.secret&&env[spec.secret]),
+      budgetUsd:0,configured: Boolean(spec.secret&&(r.credential||env[spec.secret])),connectable:Boolean(spec.endpoint&&spec.secret),alias:typeof r.alias==='string'?r.alias:p.name,avatar:['blue','violet','amber','mint','rose','slate'].includes(r.avatar)?r.avatar:null,
       check:r.check||null,quota:null,automaticGeneration:false};
   });
 }
@@ -128,7 +128,7 @@ export async function metadataCheck(id, state, env, transport=fetch){
   const p=CATALOG.find(x=>x.id===id);
   if(!p||state?.status!=='approved')throw new Error('Requiere aprobación');
   if(!p.endpoint||!p.secret)return {status:'unsupported',at:Date.now()};
-  const token=env[p.secret];
+  const token=state.credential||env[p.secret];
   if(!token)return {status:'not_configured',at:Date.now()};
   try{
     const r=await transport(p.endpoint,{method:'GET',redirect:'error',headers:p.header?{[p.header]:token}:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});

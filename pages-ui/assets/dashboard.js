@@ -13,7 +13,7 @@ function periodPicker() {
 function overview(){
   const series=analytics(data,example,period);
   return head('Resumen general',periodPicker()+btn('Nueva campaña','new-campaign','primary','Plus'))+
-    metrics(series)+`<div class="split">
+    commercialHistory()+metrics(series)+`<div class="split">
     ${performanceCard(series)}${audienceCard()}
     ${recentCampaigns()}${taskCard()}
     </div>`;

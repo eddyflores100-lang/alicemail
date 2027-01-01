@@ -370,7 +370,7 @@ function saveDesign(){
 function campaigns(){
   const states=['','Borrador',...(example?['En curso','Finalizada']:[])];
   const filtered=sortedCampaigns().filter(c=>!campaignFilter||c.status===campaignFilter);
-  return head('Campañas',btn('Crear secuencia','go:agents','','Sparkles')+btn('Nueva campaña','new-campaign','primary','Plus'))+
+  return head('Campañas',btn('Crear secuencia','go:agents','','Sparkles')+btn('Nueva campaña','new-campaign','primary','Plus'))+commercialHistory()+
     `<div class="filters">${states.map(s=>`<button data-action="filter:${s}" aria-pressed="${s===campaignFilter}">${s||'Todas'} <span>${data.campaigns.filter(c=>!s||c.status===s).length}</span></button>`).join('')}</div>
     <div class="tiles">${filtered.map((c,i)=>`<article class="card">
     <div class="panel-title">${campaignIcon(c,i)}${badge(c.status)}</div><h2>${esc(c.name)}</h2>
@@ -418,7 +418,7 @@ function saveCampaign(){
 function crm(){
   const stats=[['Oportunidades',data.opportunities.length,'Target'],['Ganadas',data.opportunities.filter(o=>o.stage==='ganado').length,'Trophy'],
     ['Revisitas pendientes',openTasks().length,'CalendarDays'],['Contactos',data.contacts.length,'Users']];
-  return head('CRM y revisitas',btn('Nueva oportunidad','new-opportunity','primary','Plus'))+
+  return head('CRM y revisitas',btn('Nueva oportunidad','new-opportunity','primary','Plus'))+commercialHistory()+
     `<div class="metrics">${stats.map(([label,n,name],i)=>`<article class="card tone${i}"><div class="kpi-name"><span class="tile">${icon(name,17)}</span>${label}</div><strong>${num(n)}</strong></article>`).join('')}</div>
     <div class="split"><section class="card"><div class="panel-title"><h2>Oportunidades</h2></div>
     ${data.opportunities.length?`<div class="scroll"><table class="crm-table"><thead><tr><th>Oportunidad</th><th>Etapa</th><th>Revisita</th><th>Editar</th></tr></thead><tbody>
@@ -471,7 +471,7 @@ function reports(){
   const series=analytics(data,example,period);
   return head('Resultados',periodPicker()+btn('Exportar CSV','export','primary','Download'),
     example?'Simulación de campañas. Todos los valores son de ejemplo.':'El informe cuenta registros creados en tu espacio privado. Para medir entregas y respuestas se necesita un proveedor conectado.')+
-    metrics(series)+`<div class="split">${performanceCard(series)}${audienceCard()}</div>
+    commercialHistory()+metrics(series)+`<div class="split">${performanceCard(series)}${audienceCard()}</div>
     <section class="card details"><h2>Detalle por día</h2><div class="scroll"><table class="daily-table"><thead><tr><th>Fecha</th>${labels().map(l=>`<th>${l}</th>`).join('')}</tr></thead>
     <tbody>${series.dates.map((d,i)=>`<tr><td>${dateText(d,true)}</td>${series.current[i].map(v=>`<td>${num(v)}</td>`).join('')}</tr>`).reverse().join('')}</tbody></table></div></section>`;
 }

@@ -341,6 +341,19 @@ export async function route(req,e){
   const raw=await req.text();
   requireThat(raw.length<6000000,'El espacio supera el límite de esta versión.',413);
   const b=JSON.parse(raw),p=b.provider,email=clean(b.email).toLowerCase();
+  if(path==='commercial-history'){
+    const obj=await e.STORE.get('commercial-history-summary-v1.json');
+    requireThat(obj,'Historial todavía no disponible.',404);
+    const summary=await obj.json();
+    requireThat(summary.schema===1&&summary.crmCount===398&&summary.mailCount===546,'Historial inválido.',502);
+    if(!b.kind)return json(summary);
+    requireThat(['crm','mail'].includes(b.kind));
+    const group=clean(b.group,50),page=Math.max(0,Math.min(50,Number(b.page)||0));
+    const stored=await e.STORE.get('commercial-history-'+b.kind+'-v1.json');requireThat(stored,'Detalle no disponible.',404);
+    const rows=await stored.json();requireThat(Array.isArray(rows)&&rows.length<2000,'Historial inválido.',502);
+    const filtered=group?rows.filter(r=>r.group===group):rows;
+    return json({items:filtered.slice(page*25,(page+1)*25),count:filtered.length,page});
+  }
   if(path==='recovery-audit'){
     const obj=await e.STORE.get('recovery-audit-v1.json');
     requireThat(obj,'Inventario aún no disponible.',404);
@@ -350,11 +363,25 @@ export async function route(req,e){
   }
   if(path==='integrations'){
     const key='integration-registry-v1',saved=await box(e,key), entries=saved?.value||{};
-    requireThat(['list','request','approve','reject','revoke','check'].includes(b.op),'Operación no permitida.');
+    requireThat(['list','request','approve','reject','revoke','check','profile','connect','request_approve'].includes(b.op),'Operación no permitida.');
     if(b.op==='list')return json({items:inventory(entries,e)});
-    requireThat(inventory(entries,e).some(p=>p.id===b.id),'Proveedor desconocido.');
+    const item=inventory(entries,e).find(p=>p.id===b.id);
+    requireThat(item,'Proveedor desconocido.');
     const before=entries[b.id];
-    if(b.op==='check'){
+    if(b.op==='profile'){
+      requireThat(['blue','violet','amber','mint','rose','slate'].includes(b.avatar));
+      const alias=clean(b.alias,40);requireThat(alias,'Escribe un nombre.');
+      entries[b.id]={...(before||{status:'not_requested'}),alias,avatar:b.avatar};
+    }else if(b.op==='connect'){
+      requireThat(before?.status==='approved'&&item.connectable,'Conexión no habilitada.',403);
+      const credential=clean(b.credential,512);
+      requireThat(/^[A-Za-z0-9_.-]{16,512}$/.test(credential),'Credencial no válida.');
+      const check=await metadataCheck(b.id,{...before,credential},e);
+      requireThat(check.status==='catalog_reachable','No se pudo verificar el catálogo: '+check.status,409);
+      entries[b.id]={...before,credential,check};
+    }else if(b.op==='request_approve'){
+      try{entries[b.id]=transition(transition(before,'request'),'approve')}catch{throw new Problem(409,'Operación no permitida en este estado.')}
+    }else if(b.op==='check'){
       requireThat(before?.status==='approved','Primero aprueba este proveedor.',403);
       entries[b.id]={...before,check:await metadataCheck(b.id,before,e)};
     }else{

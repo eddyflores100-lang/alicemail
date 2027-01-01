@@ -57,6 +57,7 @@ function safeURL(s){
   try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}
 }
 function afterRender(){
+  const history=$('#commercialHistory');if(history&&isPrivate&&!example)refreshCommercialHistory(history);
   const audit=$('#recoveryAudit');if(audit&&isPrivate&&!example)refreshRecoveryAudit(audit);
   const node=$('#services');
   if(node&&!example)refreshStatus(node);
@@ -111,19 +112,58 @@ function connections(){
     '<h2>Conexiones existentes</h2>'+
     `<div id="services" class="tiles">${example?toolCards():note('Consultando servicios…')}</div>`;
 }
-async function refreshIntegrationRegistry(node,op='list',id){
+const agentColors=[['blue','Azul'],['violet','Violeta'],['amber','Ámbar'],['mint','Menta'],['rose','Rosa'],['slate','Pizarra']];
+let registryItems=[];
+function agentAvatar(color,idx){
+  return '<span class="agent-avatar avatar-'+esc(color||agentColors[idx%agentColors.length][0])+'" aria-hidden="true"><i class="agent-stud"></i><i class="agent-eye left"></i><i class="agent-eye right"></i><i class="agent-mouth"></i></span>';
+}
+async function refreshIntegrationRegistry(node,op='list',id,fields={}){
   try{
-    const {items}=await request('integrations',{op,id});
+    const {items}=await request('integrations',{op,id,...fields});registryItems=items;
     if(!node.isConnected)return;
-    const state={not_requested:'Sin solicitar',pending:'Pendiente',approved:'Aprobado',rejected:'Rechazado',revoked:'Revocado'};
-    const checks={catalog_reachable:'Catálogo responde (no prueba cuota)',authorization_failed:'Autorización fallida',unavailable:'No disponible',not_configured:'Sin credencial',unsupported:'Comprobación pendiente'};
-    node.innerHTML=items.map(p=>{
-      const actions=p.approval==='pending'?btn('Aprobar','integration-approve:'+p.id,'small primary')+btn('Rechazar','integration-reject:'+p.id,'small'):
-        p.approval==='approved'?btn('Comprobar','integration-check:'+p.id,'small')+btn('Revocar','integration-revoke:'+p.id,'small'):
-        btn('Solicitar','integration-request:'+p.id,'small primary');
-      return '<article class="card"><h2>'+esc(p.name)+'</h2><p>'+esc(p.role+' · '+p.auth)+'</p><p>'+esc(p.cost)+'</p><p><b>'+esc(state[p.approval]||'Desconocido')+'</b> · '+(p.configured?'Credencial configurada':'No configurado')+'</p><p>'+esc(checks[p.check?.status]||'Sin comprobación')+' · Cuota no medida</p><p>'+external(p.docs,'Documentación')+'</p><div class="actions">'+actions+'</div></article>';
+    const state={not_requested:'Sin autorizar',pending:'Pendiente',approved:'Aprobado',rejected:'Rechazado',revoked:'Revocado'};
+    const checks={catalog_reachable:'Catálogo responde',authorization_failed:'Autorización fallida',unavailable:'No disponible',not_configured:'Sin credencial',unsupported:'Sin conector'};
+    node.innerHTML=items.map((p,i)=>{
+      const edit=btn('Editar','integration-edit:'+p.id,'small');
+      let actions=edit;
+      if(p.approval==='pending')actions+=btn('Aprobar','integration-approve:'+p.id,'small primary')+btn('Rechazar','integration-reject:'+p.id,'small');
+      else if(p.approval==='approved'){
+        if(p.connectable)actions+=p.configured?btn('Comprobar','integration-check:'+p.id,'small')+btn('Cambiar clave','integration-configure:'+p.id,'small'):btn('Conectar','integration-configure:'+p.id,'small primary');
+        actions+=btn('Revocar','integration-revoke:'+p.id,'small');
+      }else if(p.connectable)actions+=btn('Autorizar','integration-request_approve:'+p.id,'small primary');
+      const ready=p.configured&&p.check?.status==='catalog_reachable'&&p.approval==='approved';
+      const status=ready?'Catálogo comprobado':p.connectable?(p.configured?'Credencial guardada · verificar':p.approval==='approved'?'Falta conectar':state[p.approval]):'Sin conector operativo';
+      return '<article class="card agent-card"><div class="panel-title">'+agentAvatar(p.avatar,i)+'<span class="badge '+(ready?'green':'amber')+'">'+esc(status)+'</span></div><h2>'+esc(p.alias||p.name)+'</h2><p>'+esc(p.name+' · '+p.role)+'</p><p>'+esc(p.cost)+'</p>'+
+        '<p class="agent-credential">'+(p.configured?'Credencial protegida ••••••••':p.connectable?'Sin credencial':'Integración pendiente')+'</p><p>'+esc(checks[p.check?.status]||'Sin comprobación')+' · Cuota no medida</p><p>'+external(p.docs,'Documentación')+'</p><div class="actions">'+actions+'</div></article>';
     }).join('');
-  }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'))}
+    return true;
+  }catch(e){toast(e.message);if(op==='list'&&node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'));return false}
+}
+function commercialHistory(){return isPrivate&&!example?'<section class="card history-panel" id="commercialHistory"><h2>Historial comercial importado</h2><p>Consultando registros privados…</p></section>':''}
+let commercialSummary,historyKind='crm',historyGroup='',historyPage=0;
+async function refreshCommercialHistory(node){
+  try{
+    const s=await request('commercial-history');commercialSummary=s;
+    const groups=['AliceLabs','Gumroad','Hotmart','Afiliación sin plataforma','Prospección por revisar','Sin clasificar','Otros'];
+    const values=groups.map(g=>({name:g,crm:Object.values(s.crmGroups[g]||{}).reduce((a,b)=>a+b,0),mail:s.mailGroups[g]||0,stats:s.crmGroups[g]||{}}));
+    if(!node.isConnected)return;
+    node.innerHTML='<div class="panel-title"><h2>Historial comercial importado</h2><span class="badge green">Solo lectura</span></div><div class="facts"><div>Correos en Enviados<b>'+num(s.mailCount)+'</b></div><div>Fichas CRM<b>'+num(s.crmCount)+'</b></div><div>Invitaciones registradas<b>'+num(s.crmStatus['Invitación enviada']||0)+'</b></div><div>Rebotes CRM<b>'+num(s.crmStatus.Rebote||0)+'</b></div></div>'+
+      '<div class="scroll"><table><thead><tr><th>Campaña / grupo</th><th>Fichas CRM</th><th>Correos registrados</th><th>Interés / respuestas</th><th>Rebotes</th></tr></thead><tbody>'+values.map(v=>'<tr><td>'+esc(v.name)+'</td><td>'+num(v.crm)+'</td><td>'+num(v.mail)+'</td><td>'+num((v.stats.Interesado||0)+(v.stats['Respondió']||0))+'</td><td>'+num(v.stats.Rebote||0)+'</td></tr>').join('')+'</tbody></table></div>'+
+      '<div class="facts"><div>Aperturas<b>Sin medir</b></div><div>Clics<b>Sin medir</b></div><div>No interesados CRM<b>'+num(s.crmStatus['No interesado']||0)+'</b></div><div>Afiliados confirmados<b>'+num(s.crmStatus['Afiliado confirmado']||0)+'</b></div></div>'+note(esc(s.note))+
+      '<div class="actions">'+btn('Ver fichas y respuestas','history-open:crm','primary')+btn('Ver historial de correos','history-open:mail')+'</div>';
+  }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message))}
+}
+async function readHistory(){
+  const result=await request('commercial-history',{kind:historyKind,group:historyGroup,page:historyPage});
+  const out=$('#historyRows');if(!out)return;
+  const crm=historyKind==='crm';
+  out.innerHTML='<div class="scroll"><table><thead><tr><th>Fecha</th><th>Grupo</th><th>'+(crm?'Empresa / producto':'Asunto / fuente')+'</th><th>Estado</th>'+(crm?'<th>Respuesta</th>':'')+'</tr></thead><tbody>'+result.items.map(r=>'<tr><td>'+esc(r.date)+'</td><td>'+esc(r.group)+'</td><td>'+esc(crm?r.name:r.subject)+'<small>'+esc(crm?r.product:r.source)+'</small></td><td>'+esc(r.status)+'</td>'+(crm?'<td>'+esc(r.response)+'</td>':'')+'</tr>').join('')+'</tbody></table></div><div class="actions">'+(historyPage>0?btn('Anterior','history-prev'): '')+'<span>'+num(result.count)+' registros · página '+(historyPage+1)+'</span>'+((historyPage+1)*25<result.count?btn('Siguiente','history-next'):'')+'</div>';
+}
+function openHistory(kind){
+  historyKind=kind;historyGroup='';historyPage=0;
+  const groups=Object.keys(kind==='crm'?commercialSummary.crmGroups:commercialSummary.mailGroups);
+  showModal(kind==='crm'?'Fichas comerciales históricas':'Correos históricos',selectField('Campaña','historyGroup',groups,'','Todas')+btn('Filtrar','history-filter')+'<div id="historyRows"></div>');
+  return readHistory();
 }
 const toolDescriptions={GitHub:'Repositorios públicos y páginas de proyecto',Canva:'Diseños recientes y enlace a Canva',Cloudflare:'Sitios de Cloudflare Pages',Gumroad:'Catálogo publicado y compras acumuladas'};
 function toolCards(){
@@ -219,7 +259,7 @@ const steps=['Presentación','Caso de uso','Seguimiento'];
 const designText=d=>(d?.html||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,380);
 function agents(){
   const drafts=data.campaigns.filter(c=>c.example==null);
-  return head('Agentes IA',btn('Ver productos','go:catalog','','Tag'))+
+  return head('Agentes IA',btn('Ver productos','go:catalog','','Tag'))+(isPrivate&&!example?'<section class="card"><h2>Mis agentes y conexiones</h2><div id="integrationRegistry" class="tiles">Consultando…</div></section>':'')+
     `<div class="columns"><section class="card work"><div class="panel-title"><h2>Alice Orchestrator</h2><span class="badge blue">3 pasos</span></div>
     <p>Analiza la oferta, redacta tres correos y revisa la página de destino. Puedes hacer cambios antes de guardar.</p>
     <div class="fields">
@@ -356,12 +396,20 @@ async function privateAction(act,key){
   if(example&&['link','check','readbox','openbox','market','dns','generate','resources'].includes(act))return workspace();
   if(act.startsWith('integration-')){
     if(example)return workspace();
-    const op=act.slice('integration-'.length),node=$('#integrationRegistry');
-    if(!node)return;
-    if(op==='approve'&&!confirm('¿Aprobar esta conexión individual? Presupuesto $0. No autoriza gastos ni envíos.'))return;
+    const op=act.slice('integration-'.length),node=$('#integrationRegistry'),item=registryItems.find(p=>p.id===key);
+    if(!node||!item)return;
+    if(op==='edit')return showModal('Editar agente',field('Nombre','agentAlias',item.alias||item.name)+selectField('Avatar','agentAvatar',agentColors,item.avatar||'blue',''), 'integration-profile:'+key,'Guardar');
+    if(op==='configure')return showModal('Conectar '+item.name,note('Pega únicamente una clave oficial autorizada. Se verifica el catálogo sin generar contenido ni gastos.')+external(item.docs,'Obtener API oficial')+'<label class="field">Credencial de API<input id="agentCredential" type="password" autocomplete="off" spellcheck="false"></label>','integration-connect:'+key,'Comprobar y guardar');
+    if(op==='profile'){if(await refreshIntegrationRegistry(node,op,key,{alias:val('agentAlias'),avatar:val('agentAvatar')}))closeModal();return}
+    if(op==='connect'){const el=$('#agentCredential'),credential=el.value;el.value='';if(await refreshIntegrationRegistry(node,op,key,{credential}))closeModal();return}
+    if((op==='approve'||op==='request_approve')&&!confirm('¿Autorizar este proveedor individual? Presupuesto $0. No autoriza gastos ni envíos.'))return;
     return refreshIntegrationRegistry(node,op,key);
   }
   switch(act){
+    case 'history-open':return openHistory(key);
+    case 'history-filter':historyGroup=val('historyGroup');historyPage=0;return readHistory();
+    case 'history-prev':historyPage=Math.max(0,historyPage-1);return readHistory();
+    case 'history-next':historyPage++;return readHistory();
     case 'retry':return queueSave();
     case 'refresh':closeModal();return render();
     case 'revise':return editContact(contact);
