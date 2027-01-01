@@ -126,17 +126,17 @@ async function refreshIntegrationRegistry(node,op='list',id,fields={}){
     const {items}=await request('integrations',{op,id,...fields});registryItems=items;
     if(!node.isConnected)return;
     const state={not_requested:'Sin autorizar',pending:'Pendiente',approved:'Aprobado',rejected:'Rechazado',revoked:'Revocado'};
-    const checks={catalog_reachable:'Catálogo responde',authorization_failed:'Autorización fallida',unavailable:'No disponible',not_configured:'Sin credencial',unsupported:'Sin conector'};
+    const checks={catalog_reachable:'Catálogo responde',authorization_failed:'Autorización fallida',unavailable:'No disponible',not_configured:'Sin credencial',unsupported:'Sin conector',credential_saved_unverified:'Guardada · prueba de generación no realizada'};
     node.innerHTML=items.map((p,i)=>{
       const edit=btn('Editar','integration-edit:'+p.id,'small');
       let actions=edit;
       if(p.approval==='pending')actions+=btn('Aprobar','integration-approve:'+p.id,'small primary')+btn('Rechazar','integration-reject:'+p.id,'small');
       else if(p.approval==='approved'){
-        if(p.connectable)actions+=p.configured?btn('Comprobar','integration-check:'+p.id,'small')+btn('Cambiar clave','integration-configure:'+p.id,'small'):btn('Conectar','integration-configure:'+p.id,'small primary');
+        if(p.connectable)actions+=p.configured?(p.verificationAvailable?btn('Comprobar','integration-check:'+p.id,'small'):'')+btn('Cambiar clave','integration-configure:'+p.id,'small'):btn('Conectar','integration-configure:'+p.id,'small primary');
         actions+=btn('Revocar','integration-revoke:'+p.id,'small');
       }else if(p.connectable)actions+=btn('Autorizar','integration-request_approve:'+p.id,'small primary');
       const ready=p.configured&&p.check?.status==='catalog_reachable'&&p.approval==='approved';
-      const status=ready?'Catálogo comprobado':p.connectable?(p.configured?'Credencial guardada · verificar':p.approval==='approved'?'Falta conectar':state[p.approval]):'Sin conector operativo';
+      const status=ready?'Catálogo comprobado':p.connectable?(p.configured?(p.verificationAvailable?'Credencial guardada · verificar':'Guardada · sin prueba de uso'):p.approval==='approved'?'Falta conectar':state[p.approval]):'Sin conector operativo';
       return '<article class="card agent-card"><div class="panel-title">'+agentAvatar(p.avatar,i)+'<span class="badge '+(ready?'green':'amber')+'">'+esc(status)+'</span></div><h2>'+esc(p.alias||p.name)+'</h2><p>'+esc(p.name+' · '+p.role)+'</p><p>'+esc(p.cost)+'</p>'+
         '<p class="agent-credential">'+(p.configured?'Credencial protegida ••••••••':p.connectable?'Sin credencial':'Integración pendiente')+'</p><p>'+esc(checks[p.check?.status]||'Sin comprobación')+' · Cuota no medida</p><p>'+external(p.docs,'Documentación')+'</p><div class="actions">'+actions+'</div></article>';
     }).join('');
@@ -496,9 +496,9 @@ async function privateAction(act,key){
     const op=act.slice('integration-'.length),node=$('#integrationRegistry'),item=registryItems.find(p=>p.id===key);
     if(!node||!item)return;
     if(op==='edit')return showModal('Editar agente',field('Nombre','agentAlias',item.alias||item.name)+selectField('Avatar','agentAvatar',agentColors,item.avatar||'blue',''), 'integration-profile:'+key,'Guardar');
-    if(op==='configure')return showModal('Conectar '+item.name,note('Pega únicamente una clave oficial autorizada. Se verifica el catálogo sin generar contenido ni gastos.')+external(item.docs,'Obtener API oficial')+'<label class="field">Credencial de API<input id="agentCredential" type="password" autocomplete="off" spellcheck="false"></label>','integration-connect:'+key,'Comprobar y guardar');
+    if(op==='configure')return showModal('Configurar '+item.name,note(item.verificationAvailable?'Se comprueba la credencial sin generar contenido ni gastos.':'La clave se guarda cifrada. Este proveedor requiere una prueba de uso posterior; no se declarará conectado.')+external(item.docs,'Obtener API oficial')+(item.credentialFields||[{id:'key',label:'Clave API'}]).map(f=>'<label class="field">'+esc(f.label)+'<input id="agentCredential-'+esc(f.id)+'" type="password" autocomplete="off" spellcheck="false"></label>').join(''),'integration-connect:'+key,item.verificationAvailable?'Comprobar y guardar':'Guardar credencial');
     if(op==='profile'){if(await refreshIntegrationRegistry(node,op,key,{alias:val('agentAlias'),avatar:val('agentAvatar')}))closeModal();return}
-    if(op==='connect'){const el=$('#agentCredential'),credential=el.value;el.value='';if(await refreshIntegrationRegistry(node,op,key,{credential}))closeModal();return}
+    if(op==='connect'){const credential={};for(const f of item.credentialFields||[{id:'key'}]){const el=$('#agentCredential-'+f.id);if(!el?.value.trim()){toast('Completa todos los campos');return}credential[f.id]=el.value}if(await refreshIntegrationRegistry(node,op,key,{credential}))closeModal();return}
     if((op==='approve'||op==='request_approve')&&!confirm('¿Autorizar este proveedor individual? Presupuesto $0. No autoriza gastos ni envíos.'))return;
     return refreshIntegrationRegistry(node,op,key);
   }

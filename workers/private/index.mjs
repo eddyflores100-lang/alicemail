@@ -1,4 +1,4 @@
-import {inventory,transition,metadataCheck} from './integration-registry.mjs';
+import {inventory,transition,metadataCheck,normalizeCredential} from './integration-registry.mjs';
 // Private, service-bound API. No public workers.dev URL or scheduled sends.
 const ORIGIN='https://alicemail.alicelabs.space', enc=new TextEncoder(), dec=new TextDecoder();
 function base64(buffer){
@@ -428,10 +428,9 @@ export async function route(req,e){
       entries[b.id]={...(before||{status:'not_requested'}),alias,avatar:b.avatar};
     }else if(b.op==='connect'){
       requireThat(before?.status==='approved'&&item.connectable,'Conexión no habilitada.',403);
-      const credential=clean(b.credential,512);
-      requireThat(/^[A-Za-z0-9_.-]{16,512}$/.test(credential),'Credencial no válida.');
+      let credential;try{credential=normalizeCredential(b.id,b.credential)}catch{throw new Problem(400,'Completa las credenciales oficiales del proveedor.')}
       const check=await metadataCheck(b.id,{...before,credential},e);
-      requireThat(check.status==='catalog_reachable','No se pudo verificar el catálogo: '+check.status,409);
+      requireThat(['catalog_reachable','credential_saved_unverified'].includes(check.status),'No se pudo verificar la credencial: '+check.status,409);
       entries[b.id]={...before,credential,check};
     }else if(b.op==='request_approve'){
       try{entries[b.id]=transition(transition(before,'request'),'approve')}catch{throw new Problem(409,'Operación no permitida en este estado.')}
