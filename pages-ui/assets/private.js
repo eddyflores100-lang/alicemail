@@ -59,6 +59,7 @@ function safeURL(s){
 function afterRender(){
   const node=$('#services');
   if(node&&!example)refreshStatus(node);
+  const registry=$('#integrationRegistry');if(registry&&!example)refreshIntegrationRegistry(registry);
 }
 async function refreshStatus(node){
   try{
@@ -104,7 +105,24 @@ function saveSender(){
 }
 function connections(){
   return head('Conexiones',btn('Actualizar','refresh','','RefreshCw'), 'Consulta productos, proyectos publicados y diseños. Los agentes no tienen acceso a publicar cambios externos.')+
+    '<h2>Agentes · proveedores de IA</h2>'+note('Solicitudes individuales, presupuesto $0, comprobación de catálogo sin generar contenido.')+
+    '<div id="integrationRegistry" class="tiles">'+(example?note('Disponible en Mi espacio.'):note('Consultando proveedores…'))+'</div>'+
+    '<h2>Conexiones existentes</h2>'+
     `<div id="services" class="tiles">${example?toolCards():note('Consultando servicios…')}</div>`;
+}
+async function refreshIntegrationRegistry(node,op='list',id){
+  try{
+    const {items}=await request('integrations',{op,id});
+    if(!node.isConnected)return;
+    const state={not_requested:'Sin solicitar',pending:'Pendiente',approved:'Aprobado',rejected:'Rechazado',revoked:'Revocado'};
+    const checks={catalog_reachable:'Catálogo responde (no prueba cuota)',authorization_failed:'Autorización fallida',unavailable:'No disponible',not_configured:'Sin credencial',unsupported:'Comprobación pendiente'};
+    node.innerHTML=items.map(p=>{
+      const actions=p.approval==='pending'?btn('Aprobar','integration-approve:'+p.id,'small primary')+btn('Rechazar','integration-reject:'+p.id,'small'):
+        p.approval==='approved'?btn('Comprobar','integration-check:'+p.id,'small')+btn('Revocar','integration-revoke:'+p.id,'small'):
+        btn('Solicitar','integration-request:'+p.id,'small primary');
+      return '<article class="card"><h2>'+esc(p.name)+'</h2><p>'+esc(p.role+' · '+p.auth)+'</p><p>'+esc(p.cost)+'</p><p><b>'+esc(state[p.approval]||'Desconocido')+'</b> · '+(p.configured?'Credencial configurada':'No configurado')+'</p><p>'+esc(checks[p.check?.status]||'Sin comprobación')+' · Cuota no medida</p><p>'+external(p.docs,'Documentación')+'</p><div class="actions">'+actions+'</div></article>';
+    }).join('');
+  }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'))}
 }
 const toolDescriptions={GitHub:'Repositorios públicos y páginas de proyecto',Canva:'Diseños recientes y enlace a Canva',Cloudflare:'Sitios de Cloudflare Pages',Gumroad:'Catálogo publicado y compras acumuladas'};
 function toolCards(){
@@ -335,6 +353,13 @@ async function privateAction(act,key){
   const s=find('senders',key),c=find('campaigns',key),contact=find('contacts',key),p=s?.provider||key;
   const params=s?creds(s):{provider:p};
   if(example&&['link','check','readbox','openbox','market','dns','generate','resources'].includes(act))return workspace();
+  if(act.startsWith('integration-')){
+    if(example)return workspace();
+    const op=act.slice('integration-'.length),node=$('#integrationRegistry');
+    if(!node)return;
+    if(op==='approve'&&!confirm('¿Aprobar esta conexión individual? Presupuesto $0. No autoriza gastos ni envíos.'))return;
+    return refreshIntegrationRegistry(node,op,key);
+  }
   switch(act){
     case 'retry':return queueSave();
     case 'refresh':closeModal();return render();

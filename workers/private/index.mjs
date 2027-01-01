@@ -1,3 +1,4 @@
+import {inventory,transition,metadataCheck} from './integration-registry.mjs';
 // Private, service-bound API. No public workers.dev URL or scheduled sends.
 const ORIGIN='https://alicemail.alicelabs.space', enc=new TextEncoder(), dec=new TextDecoder();
 function base64(buffer){
@@ -295,6 +296,21 @@ export async function route(req,e){
   const raw=await req.text();
   requireThat(raw.length<6000000,'El espacio supera el límite de esta versión.',413);
   const b=JSON.parse(raw),p=b.provider,email=clean(b.email).toLowerCase();
+  if(path==='integrations'){
+    const key='integration-registry-v1',saved=await box(e,key), entries=saved?.value||{};
+    requireThat(['list','request','approve','reject','revoke','check'].includes(b.op),'Operación no permitida.');
+    if(b.op==='list')return json({items:inventory(entries,e)});
+    requireThat(inventory(entries,e).some(p=>p.id===b.id),'Proveedor desconocido.');
+    const before=entries[b.id];
+    if(b.op==='check'){
+      requireThat(before?.status==='approved','Primero aprueba este proveedor.',403);
+      entries[b.id]={...before,check:await metadataCheck(b.id,before,e)};
+    }else{
+      try{entries[b.id]=transition(before,b.op)}catch{throw new Problem(409,'Operación no permitida en este estado.')}
+    }
+    requireThat(await putEncrypted(e,key,entries,saved?.etag||''),'Conflicto de versión. Actualiza.',409);
+    return json({items:inventory(entries,e)});
+  }
   if(path==='market'){requireThat(clean(b.term).length>=2);return json(await research(clean(b.term,85)))}
   if(path==='agent')return json(await assistant(e,b));
   if(path==='resources')return json({items:await resources(e,p)});
