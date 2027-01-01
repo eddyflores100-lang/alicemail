@@ -118,6 +118,8 @@ function connections(){
 }
 const agentColors=[['blue','Azul'],['violet','Violeta'],['amber','Ámbar'],['mint','Menta'],['rose','Rosa'],['slate','Pizarra']];
 let registryItems=[];
+const agentIdentity={gemini:['Nébula','Analiza y redacta contenido'],groq:['Rayo','Redacta respuestas rápidas'],openrouter:['Prisma','Consulta modelos de redacción'],cerebras:['Vector','Procesa textos extensos'],ollama:['Nexo','Trabaja con modelos de texto'],pollinations:['Píxel','Genera imágenes conceptuales'],higgsfield:['Luma','Crea recursos visuales'],flux:['Órbita','Diseña imágenes de producto'],sdxl:['Mosaico','Ilustra y crea composiciones'],qwenimage:['Tinta','Crea imágenes y texto visual'],zimage:['Zenit','Diseña imágenes editoriales'],hotmart:['Atlas','Consulta el catálogo de Hotmart']};
+const agentName=p=>p.alias&&p.alias!==p.name?p.alias:(agentIdentity[p.id]?.[0]||p.name);
 function agentAvatar(color,idx){
   return '<span class="agent-avatar avatar-'+esc(color||agentColors[idx%agentColors.length][0])+'" aria-hidden="true"><i class="agent-stud"></i><i class="agent-eye left"></i><i class="agent-eye right"></i><i class="agent-mouth"></i></span>';
 }
@@ -128,17 +130,13 @@ async function refreshIntegrationRegistry(node,op='list',id,fields={}){
     const state={not_requested:'Sin autorizar',pending:'Pendiente',approved:'Aprobado',rejected:'Rechazado',revoked:'Revocado'};
     const checks={catalog_reachable:'Catálogo responde',authorization_failed:'Autorización fallida',unavailable:'No disponible',not_configured:'Sin credencial',unsupported:'Sin conector',credential_saved_unverified:'Guardada · prueba de generación no realizada'};
     node.innerHTML=items.map((p,i)=>{
-      const edit=btn('Editar','integration-edit:'+p.id,'small');
-      let actions=edit;
-      if(p.approval==='pending')actions+=btn('Aprobar','integration-approve:'+p.id,'small primary')+btn('Rechazar','integration-reject:'+p.id,'small');
-      else if(p.approval==='approved'){
-        if(p.connectable)actions+=p.configured?(p.verificationAvailable?btn('Comprobar','integration-check:'+p.id,'small'):'')+btn('Cambiar clave','integration-configure:'+p.id,'small'):btn('Conectar','integration-configure:'+p.id,'small primary');
-        actions+=btn('Revocar','integration-revoke:'+p.id,'small');
-      }else if(p.connectable)actions+=btn('Autorizar','integration-request_approve:'+p.id,'small primary');
+      let main=btn('Autorizar','integration-request_approve:'+p.id,'small primary');
+      if(p.approval==='pending')main=btn('Aprobar','integration-approve:'+p.id,'small primary');
+      else if(p.approval==='approved')main=btn(p.configured?'Gestionar':'Conectar','integration-details:'+p.id,'small primary');
       const ready=p.configured&&p.check?.status==='catalog_reachable'&&p.approval==='approved';
-      const status=ready?'Catálogo comprobado':p.connectable?(p.configured?(p.verificationAvailable?'Credencial guardada · verificar':'Guardada · sin prueba de uso'):p.approval==='approved'?'Falta conectar':state[p.approval]):'Sin conector operativo';
-      return '<article class="card agent-card"><div class="panel-title">'+agentAvatar(p.avatar,i)+'<span class="badge '+(ready?'green':'amber')+'">'+esc(status)+'</span></div><h2>'+esc(p.alias||p.name)+'</h2><p>'+esc(p.name+' · '+p.role)+'</p><p>'+esc(p.cost)+'</p>'+
-        '<p class="agent-credential">'+(p.configured?'Credencial protegida ••••••••':p.connectable?'Sin credencial':'Integración pendiente')+'</p><p>'+esc(checks[p.check?.status]||'Sin comprobación')+' · Cuota no medida</p><p>'+external(p.docs,'Documentación')+'</p><div class="actions">'+actions+'</div></article>';
+      const status=ready?'Comprobado':p.configured?'Clave guardada':p.approval==='approved'?'Falta conectar':state[p.approval];
+      return '<article class="agent-card employee-card"><div class="employee-head">'+agentAvatar(p.avatar,i)+'<div class="employee-name"><h2>'+esc(agentName(p))+'</h2><p>'+esc(p.name)+'</p><small>'+esc(agentIdentity[p.id]?.[1]||p.role)+'</small></div><span class="employee-status '+(ready?'ready':'waiting')+'" title="'+esc(status)+'" aria-label="'+esc(status)+'"><i></i></span></div><div class="employee-footer">'+btn('Editar','integration-edit:'+p.id,'small')+main+(p.approval==='approved'?btn('Revocar','integration-revoke:'+p.id,'small'):'')+'</div></article>';
+
     }).join('');
     return true;
   }catch(e){toast(e.message);if(op==='list'&&node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'));return false}
@@ -210,28 +208,39 @@ async function refreshOperationalDashboard(node){
       '<section class="card"><h2>Próximas revisitas</h2><p>'+num(s.revisits?.upcomingCount||0)+' programadas · '+num(s.revisits?.overdueCount||0)+' vencidas</p>'+revisits+'<div class="actions">'+btn('Abrir CRM','go:crm')+'</div></section></div><div class="split">'+recentCampaigns()+taskCard()+'</div>';
   }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'))}
 }
-let crmKind='recipients',crmPage=0,crmQuery='',crmGroup='',crmFolder='',crmDay='',crmRows=[],crmStages=[];
-function resetCRM(){crmKind='recipients';crmPage=0;crmQuery='';crmGroup='';crmFolder='';crmDay=''}
+let crmKind='recipients',crmPage=0,crmQuery='',crmGroup='',crmFolder='',crmStatus='',crmDay='',crmRows=[],crmStages=[];
+function resetCRM(){crmKind='recipients';crmPage=0;crmQuery='';crmGroup='';crmFolder='';crmStatus='';crmDay=''}
 function openCRMDestination(key,group='',date=''){
   resetCRM();if(['mail','recipients','crm'].includes(key))crmKind=key;else{crmKind='crm';crmFolder=key}crmGroup=group;crmDay=date;go('crm',true);
 }
 const crmFolders=[['hot','Calientes','Interés o respuesta','🔥'],['cold','Fríos / por revisar','Sin interés registrado','❄️'],['revisit','Revisitas','Seguimiento con fecha','📅'],['no-contact','No contactar','Negativas y exclusiones','⛔'],['bounces','Correos con rebote','Fallos documentados','⚠️'],['archive','Depurar / archivar','Revisión manual','📁']];
 
+function crmColor(status){return ['Afiliado confirmado','Ganado'].includes(status)?'green':['Respondió','Interesado','Oportunidad','Respuesta recibida'].includes(status)?'blue':['Seguimiento','Por revisar','Respuesta automática'].includes(status)?'amber':['Rebote','No contactar','No interesado','Perdido','Aviso de entrega'].includes(status)?'red':'neutral'}
+function crmBadge(status){return '<span class="crm-status '+crmColor(status)+'">'+esc(status||'Registrado en Enviados')+'</span>'}
 async function renderCRMRegistry(node){
   try{
-    const result=await request('crm-registry',{kind:crmKind,page:crmPage,term:crmQuery,group:crmGroup,folder:crmFolder,date:crmDay});if(!node.isConnected)return;crmRows=result.items;crmStages=result.stages;
-    const tabs=[['recipients','Destinatarios'],['crm','Fichas comerciales'],['mail','Correos enviados']];
+    const result=await request('crm-registry',{kind:crmKind,page:crmPage,term:crmQuery,group:crmGroup,folder:crmFolder,status:crmStatus,date:crmDay});if(!node.isConnected)return;crmRows=result.items;crmStages=result.stages;
+    const tabs=[['recipients','Destinatarios'],['crm','Fichas comerciales'],['mail','Correos enviados'],['replies','Respuestas']];
     node.innerHTML='<div class="panel-title"><h2>Contactos y gestión comercial</h2><span class="badge green">Privado · '+num(result.count)+' registros</span></div><div class="filters">'+tabs.map(([k,l])=>'<button data-action="crm-tab:'+k+'" aria-pressed="'+(k===crmKind)+'">'+l+'</button>').join('')+'</div><div class="crm-folders">'+crmFolders.map(([k,l,desc,ic])=>'<button class="card crm-folder" data-action="crm-folder:'+k+'" aria-pressed="'+(crmFolder===k)+'"><span>'+ic+' '+esc(l)+'</span><strong>'+num(result.folders?.[k]||0)+'</strong><small>'+esc(desc)+'</small></button>').join('')+'</div><div class="actions">'+btn('Inicio del CRM','crm-home','small')+(crmFolder?'<span class="badge">'+esc(crmFolders.find(f=>f[0]===crmFolder)?.[1]||'')+'</span>':'')+(crmDay?'<span class="badge">'+esc(crmDate(crmDay))+'</span>':'')+'</div>'+
+      '<div class="crm-status-filters">'+['Afiliado confirmado','Respondió','Interesado','Seguimiento','Rebote','No contactar','No interesado','Por revisar'].map(st=>'<button class="crm-status '+crmColor(st)+'" data-action="crm-status:'+esc(st)+'" aria-pressed="'+(crmStatus===st)+'">'+esc(st)+' · '+num(result.statusCounts?.[st]||0)+'</button>').join('')+'</div>'+
       '<div class="toolbar">'+field('Buscar','crmQuery',crmQuery,'search')+selectField('Campaña','crmGroup',['AliceLabs','Gumroad','Hotmart','Afiliación sin plataforma','Prospección por revisar','Sin clasificar','Otros'],crmGroup,'Todas')+btn('Buscar','crm-search','primary')+'</div>'+
       '<div class="scroll"><table class="crm-table"><thead><tr><th>Contacto / asunto</th><th>Campaña</th><th>Estado / envíos</th><th>Fecha real de contacto / envío</th><th>Próxima revisita</th><th>Acción</th></tr></thead><tbody>'+result.items.map(r=>{
-        const name=crmKind==='mail'?r.subject:r.name||r.email;
-        return '<tr><td><b>'+esc(name)+'</b><small>'+esc(r.email||r.product||(r.recipients||[]).join(', '))+'</small></td><td>'+esc(r.group||(r.groups||[]).join(', '))+'</td><td>'+esc(r.status||'Registrado en Enviados')+(r.count?' · '+num(r.count)+' envíos':'')+'</td><td>'+esc(crmDate(r.date||r.lastDate))+'</td><td>'+esc(crmDate(r.followup))+'<small>'+esc(r.next||'')+'</small></td><td>'+(crmKind==='mail'?btn('Ver registro','crm-record:'+r.id,'small'):btn('Editar ficha','crm-edit:'+r.id,'small'))+'</td></tr>';
+        const name=['mail','replies'].includes(crmKind)?r.subject:r.name||r.email;
+        return '<tr><td><b>'+esc(name)+'</b><small>'+esc(r.email||r.product||r.from||(r.recipients||[]).join(', '))+'</small></td><td>'+esc(r.group||(r.groups||[]).join(', '))+'</td><td>'+crmBadge(r.status)+(r.count?' · '+num(r.count)+' envíos':'')+'</td><td>'+esc(crmDate(r.date||r.lastDate))+'</td><td>'+esc(crmDate(r.followup))+'<small>'+esc(r.next||'')+'</small></td><td>'+(['mail','replies'].includes(crmKind)?btn('Ver conversación','crm-record:'+r.id,'small'):btn('Editar ficha','crm-edit:'+r.id,'small'))+'</td></tr>';
       }).join('')+'</tbody></table></div><div class="actions">'+(crmPage?btn('Anterior','crm-prev'):'')+'<span>Página '+(crmPage+1)+' · '+num(result.count)+' registros</span>'+((crmPage+1)*25<result.count?btn('Siguiente','crm-next'):'')+'</div>';
   }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'))}
 }
 function editCRMRecord(id){
   const r=crmRows.find(x=>x.id===id);if(!r)return;
-  if(crmKind==='mail')return showModal(r.subject,'<p>'+esc(crmDate(r.date))+' · '+esc(r.source)+'</p><p>Destinatarios: '+esc(r.recipients?.join(', ')||'Interno o sin destinatario externo')+'</p>'+note('Evidencia original: '+esc(r.sourceId)),'crm-back','Volver al CRM');
+  if(['mail','replies'].includes(crmKind)){
+    const title=r.subject||'Conversación';
+    showModal(title,'<p>'+esc(crmDate(r.date))+' · '+esc(r.source)+'</p><div id="conversationDetail">'+note('Cargando registros vinculados…')+'</div>','crm-back','Volver al CRM');
+    const n=$('#conversationDetail');
+    request('crm-conversation',{kind:crmKind,id:r.id}).then(result=>{
+      if(!n.isConnected)return;
+      n.innerHTML='<h3>Envíos originales</h3>'+result.sent.map(x=>'<article class="card"><b>'+esc(x.subject)+'</b><p>'+esc(crmDate(x.date))+' · '+esc(x.sourceId)+'</p><small>'+esc((x.recipients||[]).join(', '))+'</small></article>').join('')+'<h3>Respuestas relacionadas · '+num(result.replies.length)+'</h3>'+(result.replies.map(x=>'<article class="card">'+crmBadge(x.status)+'<h3>'+esc(x.subject)+'</h3><p>'+esc(x.from)+' · '+esc(crmDate(x.date))+'</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.excerpt||'Texto no disponible')+'</pre><small>'+esc(x.original)+'</small>'+(x.url?external(x.url,'Abrir mensaje original'):'')+'</article>').join('')||note('No se encontró una respuesta enlazada en los buzones revisados. No equivale a una entrega confirmada.'));
+    }).catch(e=>{if(n.isConnected)n.textContent=e.message});return;
+  }
   showModal(r.name||r.email, '<p>'+esc(r.email||r.product||'')+'</p>'+selectField('Estado','crmStage',crmStages,r.status||'Registrado en Enviados','')+
     field('Próxima revisita','crmFollow',r.followup||'','date')+field('Próxima acción','crmNext',r.next||'','textarea')+field('Nota','crmNote',r.note||r.response||'','textarea')+
     note('La evidencia original se conserva. No activa envíos.'),'crm-save:'+id,'Guardar ficha');
@@ -326,7 +335,7 @@ function catalog(){
     `<div class="columns"><section class="card work"><h2>Catálogo · ${num(data.products.length)}</h2>
     <p>${data.asOf?'Gumroad · 30 días hasta el '+dateText(data.asOf,true)+'. Se distinguen compras y descargas gratuitas.':'Prepara una campaña por producto o página.'}</p>
     <div class="toolbar"><input type="search" id="productSearch" placeholder="Buscar producto o marca" aria-label="Buscar producto">
-    <select id="order" aria-label="Orden"><option value="sales">Más ventas</option><option value="downloads">Más descargas gratuitas</option><option value="name">Nombre</option></select></div>
+    <select id="order" aria-label="Orden"><option value="sales">Más ventas</option><option value="downloads">Más descargas gratuitas</option><option value="priceAsc">Precio: menor a mayor</option><option value="priceDesc">Precio: mayor a menor</option><option value="name">Nombre</option></select></div>
     <div class="scroll-list" id="productRows">${productRows()}</div></section>
     <section class="card work"><div class="panel-title"><h2>Investigar mercado</h2>${icon('Globe2')}</div>
     <p>Consulta interés en tecnología. Solo el término de búsqueda se comparte con Hacker News y npm. Estas señales no miden ventas.</p>
@@ -335,10 +344,25 @@ function catalog(){
     ${data.brands?.length?`<h2>Marcas de AliceLabs</h2><p>Selecciona la marca y agrega el enlace oficial del producto o tu URL de afiliado.</p>
     <div class="scroll-list">${data.brands.map((b,i)=>`<div class="product-row"><div><b>${esc(b.name)}</b><small>${esc(b.source)}</small></div>${btn('Añadir oferta','brand:'+i,'small')}</div>`).join('')}</div>`:''}</section></div>`;
 }
+function productPrice(p){
+  if(!Number.isFinite(p.priceCents)||!p.currency)return 'Precio no registrado';
+  try{return new Intl.NumberFormat('es-EC',{style:'currency',currency:p.currency.toUpperCase()}).format(p.priceCents/100)+(p.payWhatYouWant?' desde':'')}catch{return 'Precio no registrado'}
+}
+function catalogSort(a,b,sort){
+  if(sort==='name')return a.name.localeCompare(b.name);
+  if(['priceAsc','priceDesc'].includes(sort)){
+    const x=Number.isFinite(a.priceCents),y=Number.isFinite(b.priceCents);
+    if(x!==y)return x?-1:1;
+    if(!x)return a.name.localeCompare(b.name);
+    const cur=String(a.currency).localeCompare(String(b.currency));
+    return cur||(sort==='priceAsc'?a.priceCents-b.priceCents:b.priceCents-a.priceCents)||a.name.localeCompare(b.name);
+  }
+  return (b[sort]??-1)-(a[sort]??-1);
+}
 function productRows(q='',sort='sales'){
   return data.products.map((p,i)=>({...p,i})).filter(p=>matches(q,p.name,p.brand,p.source))
-    .sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):(b[sort]??-1)-(a[sort]??-1)).map(p=>`<div class="product-row">
-      <div>${external(p.url,p.name)}<small>${esc(p.brand)} · ${esc(p.source)} · ${p.sales!=null?esc(p.sales)+' ventas':'Sin datos de ventas'}${p.downloads?' · '+num(p.downloads)+' gratis':''}</small></div>
+    .sort((a,b)=>catalogSort(a,b,sort)).map(p=>`<div class="product-row">
+      <div>${external(p.url,p.name)}<small>${esc(p.brand)} · ${esc(p.platform||p.source)} · ${esc(productPrice(p))} · ${p.sales!=null?esc(p.sales)+' ventas':'Sin datos de ventas'}${p.downloads?' · '+num(p.downloads)+' gratis':''}</small></div>
       ${btn('Crear','plan:'+p.i,'small','Sparkles')}</div>`).join('')||empty('Tag','Sin productos');
 }
 function signalRows(){
@@ -495,18 +519,24 @@ async function privateAction(act,key){
     if(example)return workspace();
     const op=act.slice('integration-'.length),node=$('#integrationRegistry'),item=registryItems.find(p=>p.id===key);
     if(!node||!item)return;
-    if(op==='edit')return showModal('Editar agente',field('Nombre','agentAlias',item.alias||item.name)+selectField('Avatar','agentAvatar',agentColors,item.avatar||'blue',''), 'integration-profile:'+key,'Guardar');
+    if(op==='edit')return showModal('Editar agente',field('Nombre','agentAlias',agentName(item))+selectField('Avatar','agentAvatar',agentColors,item.avatar||'blue',''), 'integration-profile:'+key,'Guardar');
+    if(op==='revoke'&&!confirm('¿Revocar la autorización de '+item.name+'?'))return;
+    if(op==='details'){
+      if(!item.configured)return privateAction('integration-configure',key);
+      return showModal(item.alias||item.name,'<p>'+esc(item.name)+' · '+esc(item.role)+'</p>'+note(esc(item.cost)+' · '+esc(item.check?.status==='catalog_reachable'?'Credencial comprobada':'Credencial guardada, uso pendiente'))+external(item.docs,'Documentación oficial')+'<div class="actions">'+(item.verificationAvailable?btn('Comprobar','integration-check:'+key,'small'):'')+btn('Cambiar clave','integration-configure:'+key,'small primary')+btn('Revocar','integration-revoke:'+key,'small')+'</div>');
+    }
     if(op==='configure')return showModal('Configurar '+item.name,note(item.verificationAvailable?'Se comprueba la credencial sin generar contenido ni gastos.':'La clave se guarda cifrada. Este proveedor requiere una prueba de uso posterior; no se declarará conectado.')+external(item.docs,'Obtener API oficial')+(item.credentialFields||[{id:'key',label:'Clave API'}]).map(f=>'<label class="field">'+esc(f.label)+'<input id="agentCredential-'+esc(f.id)+'" type="password" autocomplete="off" spellcheck="false"></label>').join(''),'integration-connect:'+key,item.verificationAvailable?'Comprobar y guardar':'Guardar credencial');
     if(op==='profile'){if(await refreshIntegrationRegistry(node,op,key,{alias:val('agentAlias'),avatar:val('agentAvatar')}))closeModal();return}
     if(op==='connect'){const credential={};for(const f of item.credentialFields||[{id:'key'}]){const el=$('#agentCredential-'+f.id);if(!el?.value.trim()){toast('Completa todos los campos');return}credential[f.id]=el.value}if(await refreshIntegrationRegistry(node,op,key,{credential}))closeModal();return}
     if((op==='approve'||op==='request_approve')&&!confirm('¿Autorizar este proveedor individual? Presupuesto $0. No autoriza gastos ni envíos.'))return;
-    return refreshIntegrationRegistry(node,op,key);
+    const ok=await refreshIntegrationRegistry(node,op,key);if(ok&&['check','revoke','approve','request_approve','reject'].includes(op)&&modal.open)closeModal();return ok;
   }
   switch(act){
     case 'crm-open':return openCRMDestination(key);
     case 'crm-campaign':return openCRMDestination('mail',key);
     case 'crm-day':return openCRMDestination('mail','',key);
-    case 'crm-folder':crmKind='crm';crmFolder=key;crmPage=0;crmQuery='';crmGroup='';crmDay='';return renderCRMRegistry($('#crmRegistry'));
+    case 'crm-status':resetCRM();crmKind='crm';crmStatus=key;return renderCRMRegistry($('#crmRegistry'));
+    case 'crm-folder':crmKind='crm';crmFolder=key;crmStatus='';crmPage=0;crmQuery='';crmGroup='';crmDay='';return renderCRMRegistry($('#crmRegistry'));
     case 'crm-home':resetCRM();closeModal();return renderCRMRegistry($('#crmRegistry'));
     case 'crm-back':closeModal();return renderCRMRegistry($('#crmRegistry'));
     case 'crm-tab':resetCRM();crmKind=key;return renderCRMRegistry($('#crmRegistry'));

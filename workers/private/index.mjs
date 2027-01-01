@@ -341,16 +341,27 @@ export async function route(req,e){
   const raw=await req.text();
   requireThat(raw.length<6000000,'El espacio supera el límite de esta versión.',413);
   const b=JSON.parse(raw),p=b.provider,email=clean(b.email).toLowerCase();
-  if(path==='crm-registry'||path==='crm-registry-edit'||path==='operational-dashboard'){
+  if(path==='crm-registry'||path==='crm-registry-edit'||path==='operational-dashboard'||path==='crm-conversation'){
     const key='commercial-crm-edits-v1',saved=await box(e,key),edits=saved?.value||{};
     const read=async name=>{const obj=await e.STORE.get(name);requireThat(obj,'Registro comercial no disponible.',404);return obj.json()};
     const stages=['Archivado','Registrado en Enviados','Invitación enviada','Por revisar','Candidato verificado','Rebote','Interesado','No contactar','No interesado','Respondió','Afiliado confirmado','Seguimiento','Oportunidad','Ganado','Perdido'];
     const rowsFor=async kind=>{
-      requireThat(['crm','recipients','mail'].includes(kind));
+      requireThat(['crm','recipients','mail','replies'].includes(kind));
+      if(kind==='replies'){const obj=await e.STORE.get('commercial-replies-v1.json');return obj?await obj.json():[]}
       const rows=await read('commercial-history-'+kind+'-'+(kind==='crm'?'v2':'v3')+'.json');
       requireThat(Array.isArray(rows)&&rows.length<2000);
       return rows.map((r,i)=>{const id=r.id||kind+'-'+(i+1);return {...r,id,...(edits[id]||{})}});
     };
+    if(path==='crm-conversation'){
+      const mails=await rowsFor('mail'),replies=await rowsFor('replies');
+      requireThat(['mail','replies'].includes(b.kind));
+      if(b.kind==='mail'){
+        const mail=mails.find(r=>r.id===b.id);requireThat(mail,'Registro no encontrado.',404);
+        return json({sent:[mail],replies:replies.filter(r=>r.sourceIds?.includes(mail.sourceId))});
+      }
+      const reply=replies.find(r=>r.id===b.id);requireThat(reply,'Respuesta no encontrada.',404);
+      return json({sent:mails.filter(r=>reply.sourceIds?.includes(r.sourceId)),replies:[reply]});
+    }
     if(path==='operational-dashboard'){
       const s=await read('commercial-history-dashboard-v2.json');const crm=await rowsFor('crm'),mail=await rowsFor('mail');
       const groups={},statuses={};for(const r of crm){const st=r.status;statuses[st]=(statuses[st]||0)+1;groups[r.group]??={};groups[r.group][st]=(groups[r.group][st]||0)+1}
@@ -379,7 +390,7 @@ export async function route(req,e){
     }
     const kind=clean(b.kind,12),rows=await rowsFor(kind);
     if(path==='crm-registry-edit'){
-      requireThat(kind!=='mail','El registro de envío original no se modifica.');
+      requireThat(['crm','recipients'].includes(kind),'El registro de envío original no se modifica.');
       const row=rows.find(r=>r.id===b.id);requireThat(row,'Ficha no encontrada.',404);
       const status=clean(b.status,40),followup=clean(b.followup,10);
       requireThat(stages.includes(status)&&(!followup||/^\d{4}-\d\d-\d\d$/.test(followup)),'Estado o fecha no válidos.');
@@ -388,12 +399,12 @@ export async function route(req,e){
       requireThat(await putEncrypted(e,key,edits,saved?.etag||''),'Conflicto de edición. Actualiza.',409);
       return json({ok:true});
     }
-    const folder=clean(b.folder,20),date=clean(b.date,10);requireThat(['','hot','cold','revisit','no-contact','bounces','archive'].includes(folder));
+    const status=clean(b.status,40),folder=clean(b.folder,20),date=clean(b.date,10);requireThat(!status||stages.includes(status));requireThat(['','hot','cold','revisit','no-contact','bounces','archive'].includes(folder));
     const term=clean(b.term,150).toLowerCase(),group=clean(b.group,50),page=Math.max(0,Math.min(100,Math.floor(Number(b.page)||0)));
     const crmFolders=await rowsFor('crm');const folders=Object.fromEntries(['hot','cold','revisit','no-contact','bounces','archive'].map(k=>[k,crmFolders.filter(r=>inFolder(r,k)).length]));
-    const filtered=rows.filter(r=>inFolder(r,folder)&&(!date||localDay(r.date||r.lastDate)===date)&&(!group||r.group===group||r.groups?.includes(group))&&(!term||[r.name,r.email,r.product,r.subject,r.status,...(r.recipients||[])].some(x=>String(x||'').toLowerCase().includes(term))));
+    const filtered=rows.filter(r=>(!status||r.status===status)&&inFolder(r,folder)&&(!date||localDay(r.date||r.lastDate)===date)&&(!group||r.group===group||r.groups?.includes(group))&&(!term||[r.name,r.email,r.product,r.subject,r.status,r.from,...(r.recipients||[])].some(x=>String(x||'').toLowerCase().includes(term))));
     filtered.sort((a,b)=>String(b.date||b.lastDate||'').localeCompare(String(a.date||a.lastDate||'')));
-    return json({items:filtered.slice(page*25,(page+1)*25),count:filtered.length,page,stages,folders});
+    const statusCounts=Object.fromEntries(stages.map(k=>[k,crmFolders.filter(r=>r.status===k).length]));return json({items:filtered.slice(page*25,(page+1)*25),count:filtered.length,page,stages,folders,statusCounts});
   }
   if(path==='commercial-history'){
     const obj=await e.STORE.get('commercial-history-dashboard-v2.json')||await e.STORE.get('commercial-history-summary-v1.json');
@@ -460,7 +471,24 @@ export async function route(req,e){
   if(path==='agent')return json(await assistant(e,b));
   if(path==='resources')return json({items:await resources(e,p)});
   const {value:w,etag}=await workspace(e);
-  if(path==='load')return json({w,etag});
+  if(path==='load'){
+    const catalog=await e.STORE.get('catalog-gumroad-v1.json');
+    if(catalog){
+      const rows=await catalog.json();
+      if(Array.isArray(rows)&&rows.length<1500){
+        const norm=x=>String(x||'').trim().toLowerCase().replace(/\/$/,'');
+        for(const item of rows){
+          if(!item.url||!item.name)continue;
+          const same=w.products.find(p=>norm(p.url)===norm(item.url)||p.permalink&&p.permalink===item.permalink);
+          const names=w.products.filter(p=>norm(p.name)===norm(item.name)&&/gumroad\.com/i.test(p.url||''));
+          const found=same||(names.length===1?names[0]:null);
+          if(found)Object.assign(found,{platform:'Gumroad',priceCents:item.priceCents,currency:item.currency,payWhatYouWant:item.payWhatYouWant,permalink:item.permalink});
+          else w.products.push({...item,sales:null,downloads:null});
+        }
+      }
+    }
+    return json({w,etag});
+  }
   if(path==='save'){
     requireThat(b.etag===etag,'Otra pestaña hizo cambios. Recarga antes de editar.',409);
     validate(b.w,w);
