@@ -296,6 +296,13 @@ export async function route(req,e){
   const raw=await req.text();
   requireThat(raw.length<6000000,'El espacio supera el límite de esta versión.',413);
   const b=JSON.parse(raw),p=b.provider,email=clean(b.email).toLowerCase();
+  if(path==='recovery-audit'){
+    const obj=await e.STORE.get('recovery-audit-v1.json');
+    requireThat(obj,'Inventario aún no disponible.',404);
+    const r=await obj.json(),keys=['filesBackedUp','rowsAnalyzed','uniqueByFormat','repeatedOccurrences','flaggedOccurrences'];
+    requireThat(r.schema===1&&keys.every(k=>Number.isSafeInteger(r[k])&&r[k]>=0)&&Array.isArray(r.files)&&r.files.length<=50&&r.files.every(f=>Number.isSafeInteger(f.rows)&&f.rows>=0),'Inventario inválido.',502);
+    return json({verifiedAt:clean(r.verifiedAt,10),...Object.fromEntries(keys.map(k=>[k,r[k]])),files:r.files.map(f=>({label:clean(f.label,100),rows:f.rows,note:clean(f.note,170)}))});
+  }
   if(path==='integrations'){
     const key='integration-registry-v1',saved=await box(e,key), entries=saved?.value||{};
     requireThat(['list','request','approve','reject','revoke','check'].includes(b.op),'Operación no permitida.');

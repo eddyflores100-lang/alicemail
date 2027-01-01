@@ -204,6 +204,7 @@ const val=s=>$('#'+s).value.trim();
 const find=(kind,key)=>data[kind].find(item=>item.id===key);
 function audiences(){
   return head('Audiencias',btn('Plantilla CSV','csv-template','','Download')+btn('Importar CSV','import','primary','Upload'))+
+    (isPrivate?'<section class="card" id="recoveryAudit" aria-label="Inventario de cuarentena"><h2>Archivos recuperados · cuarentena</h2><p>Consultando inventario privado…</p></section>':'')+
     `<section class="card"><div class="toolbar"><label class="search-field">${icon('Search',17)}
     <input id="contactSearch" aria-label="Buscar contactos" type="search" placeholder="Nombre, empresa o correo"></label>
     <select id="typeFilter" aria-label="Filtrar por público">${options(kinds,kindFilter,'Todos los públicos')}</select>

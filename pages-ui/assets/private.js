@@ -57,6 +57,7 @@ function safeURL(s){
   try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}
 }
 function afterRender(){
+  const audit=$('#recoveryAudit');if(audit&&isPrivate&&!example)refreshRecoveryAudit(audit);
   const node=$('#services');
   if(node&&!example)refreshStatus(node);
   const registry=$('#integrationRegistry');if(registry&&!example)refreshIntegrationRegistry(registry);
@@ -477,3 +478,11 @@ document.addEventListener('change',e=>{
     proposal=null;$('#proposal').innerHTML=stepsPanel();
   }
 });
+
+async function refreshRecoveryAudit(node){
+  try{
+    const r=await request('recovery-audit');if(!node.isConnected)return;
+    const stats=[['Archivos respaldados',r.filesBackedUp],['Filas revisadas',r.rowsAnalyzed],['Direcciones únicas por formato',r.uniqueByFormat],['Repeticiones',r.repeatedOccurrences],['Correos sospechosos (apariciones)',r.flaggedOccurrences],['Habilitados para campañas desde archivo',0]];
+    node.innerHTML='<h2>Archivos recuperados · cuarentena</h2>'+note('Solo inventario de auditoría. Los archivos originales permanecen en E; esta vista no añade destinatarios ni permite enviar, exportar o promover registros.')+'<div class="facts">'+stats.map(([k,v])=>'<div>'+esc(k)+'<b>'+num(v)+'</b></div>').join('')+'</div><div class="scroll"><table><thead><tr><th>Archivo</th><th>Filas</th><th>Estado</th></tr></thead><tbody>'+r.files.map(f=>'<tr><td>'+esc(f.label)+'<small>'+esc(f.note)+'</small></td><td>'+num(f.rows)+'</td><td><span class="badge amber">Cuarentena: solo inventario</span></td></tr>').join('')+'</tbody></table></div><small>Última auditoría: '+esc(r.verifiedAt)+'</small>';
+  }catch(e){if(node.isConnected)node.innerHTML='<h2>Archivos recuperados</h2>'+note(esc(e.message));}
+}
