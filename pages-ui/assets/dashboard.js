@@ -11,6 +11,7 @@ function periodPicker() {
   </select>${icon('ChevronDown',15)}</label>`;
 }
 function overview(){
+  if(isPrivate&&!example)return head('Resumen general',periodPicker()+btn('Nueva campaña','new-campaign','primary','Plus'))+'<div id="operationalDashboard">Cargando actividad comercial…</div>';
   const series=analytics(data,example,period);
   return head('Resumen general',periodPicker()+btn('Nueva campaña','new-campaign','primary','Plus'))+
     commercialHistory()+metrics(series)+`<div class="split">

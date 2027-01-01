@@ -341,6 +341,39 @@ export async function route(req,e){
   const raw=await req.text();
   requireThat(raw.length<6000000,'El espacio supera el límite de esta versión.',413);
   const b=JSON.parse(raw),p=b.provider,email=clean(b.email).toLowerCase();
+  if(path==='crm-registry'||path==='crm-registry-edit'||path==='operational-dashboard'){
+    const key='commercial-crm-edits-v1',saved=await box(e,key),edits=saved?.value||{};
+    const read=async name=>{const obj=await e.STORE.get(name);requireThat(obj,'Registro comercial no disponible.',404);return obj.json()};
+    const stages=['Registrado en Enviados','Invitación enviada','Por revisar','Candidato verificado','Rebote','Interesado','No contactar','No interesado','Respondió','Afiliado confirmado','Seguimiento','Oportunidad','Ganado','Perdido'];
+    const rowsFor=async kind=>{
+      requireThat(['crm','recipients','mail'].includes(kind));
+      const rows=await read('commercial-history-'+kind+'-v2.json');
+      requireThat(Array.isArray(rows)&&rows.length<2000);
+      return rows.map((r,i)=>{const id=r.id||kind+'-'+(i+1);return {...r,id,...(edits[id]||{})}});
+    };
+    if(path==='operational-dashboard'){
+      const s=await read('commercial-history-dashboard-v1.json');const crm=await rowsFor('crm');
+      const groups={},statuses={};for(const r of crm){const st=r.status;statuses[st]=(statuses[st]||0)+1;groups[r.group]??={};groups[r.group][st]=(groups[r.group][st]||0)+1}
+      const today=new Date().toISOString().slice(0,10);
+      const due=crm.filter(r=>/^\d{4}-\d\d-\d\d$/.test(r.followup)&&!['Rebote','No contactar','No interesado','Perdido'].includes(r.status));
+      const upcoming=due.filter(r=>r.followup>=today).sort((a,b)=>a.followup.localeCompare(b.followup));
+      return json({...s,crmGroups:groups,crmStatus:statuses,revisits:{upcomingCount:upcoming.length,overdueCount:due.length-upcoming.length,items:upcoming.slice(0,8).map(r=>({date:r.followup,company:r.name,product:r.product,next:r.next,status:r.status}))}});
+    }
+    const kind=clean(b.kind,12),rows=await rowsFor(kind);
+    if(path==='crm-registry-edit'){
+      requireThat(kind!=='mail','El registro de envío original no se modifica.');
+      const row=rows.find(r=>r.id===b.id);requireThat(row,'Ficha no encontrada.',404);
+      const status=clean(b.status,40),followup=clean(b.followup,10);
+      requireThat(stages.includes(status)&&(!followup||/^\d{4}-\d\d-\d\d$/.test(followup)),'Estado o fecha no válidos.');
+      // Evidence stays untouched; only the editable CRM overlay changes.
+      edits[row.id]={status,followup,next:clean(b.next,600),note:clean(b.note,600),editedAt:new Date().toISOString()};
+      requireThat(await putEncrypted(e,key,edits,saved?.etag||''),'Conflicto de edición. Actualiza.',409);
+      return json({ok:true});
+    }
+    const term=clean(b.term,150).toLowerCase(),group=clean(b.group,50),page=Math.max(0,Math.min(100,Math.floor(Number(b.page)||0)));
+    const filtered=rows.filter(r=>(!group||r.group===group||r.groups?.includes(group))&&(!term||[r.name,r.email,r.product,r.subject,r.status,...(r.recipients||[])].some(x=>String(x||'').toLowerCase().includes(term))));
+    return json({items:filtered.slice(page*25,(page+1)*25),count:filtered.length,page,stages});
+  }
   if(path==='commercial-history'){
     const obj=await e.STORE.get('commercial-history-summary-v1.json');
     requireThat(obj,'Historial todavía no disponible.',404);

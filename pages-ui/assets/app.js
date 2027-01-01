@@ -418,7 +418,7 @@ function saveCampaign(){
 function crm(){
   const stats=[['Oportunidades',data.opportunities.length,'Target'],['Ganadas',data.opportunities.filter(o=>o.stage==='ganado').length,'Trophy'],
     ['Revisitas pendientes',openTasks().length,'CalendarDays'],['Contactos',data.contacts.length,'Users']];
-  return head('CRM y revisitas',btn('Nueva oportunidad','new-opportunity','primary','Plus'))+commercialHistory()+
+  return head('CRM y revisitas',btn('Nueva oportunidad','new-opportunity','primary','Plus'))+(isPrivate&&!example?'<section id="crmRegistry" class="card"><h2>Contactos y envíos</h2><p>Consultando CRM…</p></section>':'')+
     `<div class="metrics">${stats.map(([label,n,name],i)=>`<article class="card tone${i}"><div class="kpi-name"><span class="tile">${icon(name,17)}</span>${label}</div><strong>${num(n)}</strong></article>`).join('')}</div>
     <div class="split"><section class="card"><div class="panel-title"><h2>Oportunidades</h2></div>
     ${data.opportunities.length?`<div class="scroll"><table class="crm-table"><thead><tr><th>Oportunidad</th><th>Etapa</th><th>Revisita</th><th>Editar</th></tr></thead><tbody>

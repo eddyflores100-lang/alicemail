@@ -152,3 +152,18 @@ test('Commercial history is owner-only and independent from audiences',async t=>
   assert.equal(rows.count,1);assert.equal(rows.items[0].name,'Fixture');
   const {w}=await (await run('load')).json();assert.equal(w.contacts.length,0);
 });
+
+test('Operational CRM edits only management fields and keeps original email evidence',async t=>{
+  const {e,run}=fixture(t);
+  e.STORE.put('commercial-history-crm-v2.json',JSON.stringify([{id:'crm-1',name:'Fixture',group:'Gumroad',status:'Interesado',followup:'2027-01-05'}]));
+  e.STORE.put('commercial-history-recipients-v2.json',JSON.stringify([{email:'fixture@example.com',groups:['Gumroad'],count:2,lastDate:'2027-01-01'}]));
+  e.STORE.put('commercial-history-mail-v2.json',JSON.stringify([{subject:'Fixture',recipients:['fixture@example.com'],group:'Gumroad'}]));
+  e.STORE.put('commercial-history-dashboard-v1.json',JSON.stringify({recipientCount:1,crmCount:1,mailCount:2}));
+  assert.equal((await run('crm-registry',{kind:'recipients'},token({email:'visitor@example.com'}))).status,401);
+  const rows=await (await run('crm-registry',{kind:'recipients',term:'fixture'})).json();assert.equal(rows.count,1);
+  assert.equal((await run('crm-registry-edit',{kind:'recipients',id:rows.items[0].id,email:'other@example.com',status:'No contactar',note:'No insistir',followup:''})).status,200);
+  const updated=(await (await run('crm-registry',{kind:'recipients'})).json()).items[0];assert.equal(updated.email,'fixture@example.com');assert.equal(updated.status,'No contactar');assert.equal(updated.note,'No insistir');
+  assert.equal((await run('crm-registry-edit',{kind:'mail',id:'mail-1',status:'Ganado'})).status,400);
+  const dash=await (await run('operational-dashboard')).json();assert.equal(dash.crmStatus.Interesado,1);
+  assert.equal((await (await run('load')).json()).w.contacts.length,0);
+});
