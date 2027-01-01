@@ -108,3 +108,21 @@ test('GitHub device authorization stores only encrypted token, enforces interval
   assert.equal((await box(e,key)).value.access,'fixture-github-private');
   assert(!(await e.STORE.get(key).text()).includes('fixture-github'));
 });
+
+test('Gumroad catalog credential is never returned, accepts read-only calls and unlinks',async t=>{
+  const {e,run}=fixture(t);const credential='fixture-valid-gumroad-credential-123456789';
+  t.mock.method(globalThis,'fetch',async(url,opt)=>{
+    if(url.endsWith('/certs'))return Response.json({keys:[{kid:'test',...publicKey.export({format:'jwk'})}]});
+    assert.equal(url,'https://api.gumroad.com/v2/products');assert.equal(opt.headers.Authorization,'Bearer '+credential);assert.equal(opt.method,undefined);
+    return Response.json({success:true,products:[{name:'Fixture',short_url:'https://example.com',published:true,sales_count:1}]});
+  });
+  assert.equal((await run('gumroad-connect',{op:'connect',credential},token({email:'other@example.com'}))).status,401);
+  const data=await (await run('gumroad-connect',{op:'connect',credential})).json();
+  assert.deepEqual(data,{ok:true,published:1});
+  const status=await (await run('status')).json();assert.equal(status.tools.Gumroad.linked,true);assert(!JSON.stringify(status).includes(credential));
+  const data2=await (await run('resources',{provider:'Gumroad'})).json();assert.equal(data2.items.length,1);assert(!JSON.stringify(data2).includes(credential));
+  const key='link/Gumroad/'+Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('app'))).toString('base64url');
+  assert(!(await e.STORE.get(key).text()).includes(credential));
+  assert.equal((await run('gumroad-connect',{op:'disconnect'})).status,200);
+  assert.equal((await (await run('status')).json()).tools.Gumroad.linked,false);
+});

@@ -271,7 +271,7 @@ async function services(e,w){
   for(const p of ['GitHub','Canva'])tools[p]={ready:configured(e,p),linked:!!await e.STORE.head(await ref(p,''))};
   tools.GitHub={...tools.GitHub,ready:true,method:'device'};
   tools.Cloudflare={ready:!!e.PAGES_TOKEN,linked:!!e.PAGES_TOKEN};
-  tools.Gumroad={ready:!!e.GUMROAD_TOKEN,linked:!!e.GUMROAD_TOKEN};
+  tools.Gumroad={ready:true,linked:!!e.GUMROAD_TOKEN||!!await e.STORE.head(await ref('Gumroad','')),method:'private-token'};
   const boxes=[];
   for(const {provider:p,email} of w.senders){
     const secret=p==='Hostinger'?await hostSecret(email):null;
@@ -287,8 +287,9 @@ async function resources(e,p){
     return r.result.map(x=>({name:x.name,url:'https://'+x.subdomain}));
   }
   if(p==='Gumroad'){
-    requireThat(e.GUMROAD_TOKEN,'Falta GUMROAD_TOKEN en el Worker.');
-    return (await api('https://api.gumroad.com/v2/products',e.GUMROAD_TOKEN)).products.filter(x=>x.published).map(x=>({name:x.name,url:x.short_url,sales:x.sales_count??null}));
+    const t=e.GUMROAD_TOKEN||(await box(e,await ref('Gumroad','')))?.value?.access;
+    requireThat(t,'Conecta primero Gumroad.');
+    return (await api('https://api.gumroad.com/v2/products',t)).products.filter(x=>x.published).map(x=>({name:x.name,url:x.short_url,sales:x.sales_count??null}));
   }
   requireThat(['Canva','GitHub'].includes(p));
   const t=await tokenFor(e,p,'');
@@ -361,6 +362,18 @@ export async function route(req,e){
     }
     requireThat(await putEncrypted(e,key,entries,saved?.etag||''),'Conflicto de versión. Actualiza.',409);
     return json({items:inventory(entries,e)});
+  }
+  if(path==='gumroad-connect'){
+    requireThat(!email&&['connect','disconnect'].includes(b.op));
+    const key=await ref('Gumroad','');
+    if(b.op==='disconnect'){requireThat(!e.GUMROAD_TOKEN,'Revoca primero la credencial configurada en el Worker.',409);await e.STORE.delete(key);return json({ok:true})}
+    requireThat(!e.GUMROAD_TOKEN,'Ya existe una credencial configurada en el Worker.',409);
+    const credential=clean(b.credential,512);
+    requireThat(/^[A-Za-z0-9_-]{32,256}$/.test(credential),'Credencial no válida.');
+    const catalog=await api('https://api.gumroad.com/v2/products',credential);
+    requireThat(catalog.success!==false&&Array.isArray(catalog.products),'No se pudo comprobar el catálogo.',502);
+    await putEncrypted(e,key,{access:credential,checkedAt:new Date().toISOString()});
+    return json({ok:true,published:catalog.products.filter(x=>x.published).length});
   }
   if(path==='github-device'){requireThat(!email&&['start','poll'].includes(b.op));return json(await githubDevice(e,b.op));}
   if(path==='market'){requireThat(clean(b.term).length>=2);return json(await research(clean(b.term,85)))}

@@ -132,7 +132,7 @@ function toolCards(){
     return `<article class="card"><div class="panel-title"><span class="tile tone${i}">${icon(['FileCode2','Paintbrush','Globe2','Tag'][i])}</span>
     <span class="badge ${item?.linked?'green':'amber'}">${example?'Ejemplo':item?.linked?'Vinculado':item?.ready?'Por autorizar':'Falta configurar'}</span></div>
     <h2>${p}</h2><p>${desc}</p><div class="actions">${item?.linked?btn('Consultar','resources:'+p,'small primary')+
-    (['Canva','GitHub'].includes(p)?btn('Desvincular','unlink:'+p,'small'):''):btn(item?.ready?'Autorizar':'Configurar','link:'+p,'small primary')}</div></article>`;
+    (['Canva','GitHub','Gumroad'].includes(p)?btn('Desvincular','unlink:'+p,'small'):''):btn(item?.ready?'Autorizar':'Configurar','link:'+p,'small primary')}</div></article>`;
   }).join('');
 }
 function setup(p,b){
@@ -372,8 +372,19 @@ async function privateAction(act,key){
       const node=$('#githubDeviceStatus');if(node)node.textContent='Esperando autorización. Vuelve a comprobar en '+x.retryAfter+' segundos.';
       return;
     }
+    case 'gumroad-connect':{
+      const el=$('#gumroadCredential'),credential=el?.value||'';
+      if(el)el.value='';
+      const x=await request('gumroad-connect',{op:'connect',credential});
+      closeModal();toast('Gumroad conectado: '+x.published+' productos publicados.');return render();
+    }
+    case 'gumroad-unlink':await request('gumroad-connect',{op:'disconnect'});closeModal();return render();
     case 'link':{
       const state=s?boxStatus(s):statusInfo.tools[p];
+      if(p==='Gumroad'&&state?.method==='private-token'){
+        return showModal('Conectar Gumroad', '<p>Genera una credencial <b>Read only</b> en las opciones avanzadas de Gumroad. No elijas Full access.</p>'+external('https://gumroad.com/settings/advanced','Abrir Gumroad')+
+        '<p><label for="gumroadCredential">Credencial de solo lectura</label><input type="password" id="gumroadCredential" autocomplete="off" spellcheck="false"></p>'+note('Se comprueba el catálogo y se cifra la credencial en el servidor privado. No se enviarán correos ni se modificarán productos.'),'gumroad-connect:Gumroad','Conectar');
+      }
       if(!state?.ready||p==='Hostinger')return setup(p,state);
       await queue;
       if(dirty)return toast('Guarda los cambios antes de autorizar.');
@@ -385,7 +396,7 @@ async function privateAction(act,key){
       }
       return location.assign((await request('start',params)).url);
     }
-    case 'unlink':return showModal('Desvincular',note('Se eliminará el acceso guardado de '+esc(s?.email||p)+' en AliceMail. También puedes revocarlo desde el proveedor.'),'disconnect:'+key,'Desvincular');
+    case 'unlink':if(p==='Gumroad')return showModal('Desvincular Gumroad',note('Elimina la credencial guardada. También puedes revocarla en Gumroad.'),'gumroad-unlink:Gumroad','Desvincular');return showModal('Desvincular',note('Se eliminará el acceso guardado de '+esc(s?.email||p)+' en AliceMail. También puedes revocarlo desde el proveedor.'),'disconnect:'+key,'Desvincular');
     case 'disconnect':await request('disconnect',params);verified.delete(s?.email);closeModal();return render();
     case 'check':{
       verified.delete(s.email);
