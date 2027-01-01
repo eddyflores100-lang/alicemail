@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {providers, inventory, transition, metadataCheck} from '../workers/private/integration-registry.mjs';
+import {providers, inventory, transition, metadataCheck, normalizeCredential} from '../workers/private/integration-registry.mjs';
 test('five design and text candidates',()=>{assert(providers.filter(p=>p.role==='Diseño').length>=5);assert(providers.filter(p=>p.role==='Redacción').length>=5)});
 test('approval required and revoke enforced',()=>{assert.throws(()=>transition(null,'approve'));const pending=transition(null,'request',1);const yes=transition(pending,'approve',2);assert.equal(yes.budgetUsd,0);assert.equal(transition(yes,'revoke',3).status,'revoked');assert.throws(()=>transition(yes,'approve'))});
 test('no secrets in inventory',()=>{const out=inventory({}, {GROQ_API_KEY:'test-secret'});assert.equal(out.find(p=>p.id==='groq').configured,true);assert(!JSON.stringify(out).includes('test-secret'));assert(out.every(p=>p.quota===null&&!p.automaticGeneration))});
@@ -31,3 +31,5 @@ test('Hotmart exchanges application credentials then reads catalog',async()=>{
  assert.equal(url,'https://developers.hotmart.com/products/api/v1/products');assert.equal(init.method,'GET');return {ok:true};
  });assert.equal(calls,2);assert.equal(result.status,'catalog_reachable');
 });
+
+test('Higgsfield supports single credential and existing paired format',()=>{assert.equal(normalizeCredential('higgsfield',{key:'test-key-1234'}),'test-key-1234');assert.equal(normalizeCredential('higgsfield',{key:'Key test-id:secret-value'}),'test-id:secret-value');assert.equal(normalizeCredential('higgsfield',{keyId:'test-id',keySecret:'secret-value'}),'test-id:secret-value')});

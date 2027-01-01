@@ -112,7 +112,7 @@ const CONFIG = {
   gemini:{fields:KEY},groq:{fields:KEY},openrouter:{fields:KEY},cerebras:{fields:KEY},
   pollinations:{fields:KEY,endpoint:'https://gen.pollinations.ai/account/balance'},
   ollama:{fields:KEY,docs:'https://docs.ollama.com/cloud/api',auth:'API cloud · motor local opcional'},
-  higgsfield:{fields:[{id:'keyId',label:'Key ID'},{id:'keySecret',label:'Key Secret'}],docs:'https://docs.higgsfield.ai/docs/authentication',auth:'API oficial'},
+  higgsfield:{fields:[{id:'key',label:'API Key de Higgsfield'}],docs:'https://docs.higgsfield.ai/docs/authentication',auth:'API oficial'},
   flux:{fields:KEY,docs:'https://docs.bfl.ai/',auth:'API Black Forest Labs · motor local opcional'},
   sdxl:{fields:KEY,docs:'https://platform.stability.ai/docs/api-reference/',auth:'API Stability AI · motor local opcional'},
   qwenimage:{fields:KEY,docs:'https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-image-generation-and-editing-api-reference',auth:'Alibaba Model Studio · motor local opcional'},
@@ -122,10 +122,11 @@ const CONFIG = {
 export function normalizeCredential(id, input){
   const c=CONFIG[id];if(!c)throw Error('Proveedor no soportado');
   if(typeof input==='string')input={key:input};
+  if(id==='higgsfield'&&input?.keyId&&input?.keySecret)input={key:input.keyId+':'+input.keySecret};
   const result={};
   for(const {id:field} of c.fields){
     let value=input?.[field];if(typeof value!=='string')throw Error('Completa todos los campos');
-    value=value.trim();if(field==='basic')value=value.replace(/^Basic\s+/i,'');
+    value=value.trim();if(id==='higgsfield')value=value.replace(/^Key\s+/i,'');if(field==='basic')value=value.replace(/^Basic\s+/i,'');
     if(!/^[!-~]{8,1024}$/.test(value))throw Error('Credencial no válida');
     result[field]=value;
   }
