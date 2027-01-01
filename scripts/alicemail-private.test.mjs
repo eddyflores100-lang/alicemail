@@ -86,3 +86,25 @@ test('No outbound mail action, no unregistered mailbox, no emails sent to the mo
 test('Token records are bound to storage key',async()=>{
   const e={...env,STORE:fakeStore()};e.STORE.put('b',await box(e,'a',{token:'demo'}));await assert.rejects(box(e,'b'));
 });
+
+test('GitHub device authorization stores only encrypted token, enforces interval and owner',async t=>{
+  const {e,run}=fixture(t);
+  let polls=0;
+  t.mock.method(globalThis,'fetch',async (url,opt)=>{
+    if(url.endsWith('/certs'))return Response.json({keys:[{kid:'test',...publicKey.export({format:'jwk'})}]});
+    if(url.endsWith('/device/code'))return Response.json({device_code:'device-fixture-private',user_code:'ABCD-EFGH',verification_uri:'https://github.com/login/device',interval:5,expires_in:900});
+    if(url.endsWith('/oauth/access_token')){polls++;return Response.json({access_token:'fixture-github-private',scope:'read:user'})}
+    if(url==='https://api.github.com/user')return Response.json({login:'eddyflores100-lang'});
+    throw Error('Unexpected network');
+  });
+  assert.equal((await run('github-device',{op:'start'},token({email:'other@example.com'}))).status,401);
+  const start=await (await run('github-device',{op:'start'})).json();
+  assert.equal(start.userCode,'ABCD-EFGH');assert(!JSON.stringify(start).includes('device-fixture'));
+  assert.equal((await (await run('github-device',{op:'poll'})).json()).status,'pending');assert.equal(polls,0);
+  const realNow=Date.now();t.mock.method(Date,'now',()=>realNow+6000);
+  const linked=await (await run('github-device',{op:'poll'})).json();
+  assert.equal(linked.status,'linked');assert(!JSON.stringify(linked).includes('fixture-github'));
+  const key='link/GitHub/'+Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('app'))).toString('base64url');
+  assert.equal((await box(e,key)).value.access,'fixture-github-private');
+  assert(!(await e.STORE.get(key).text()).includes('fixture-github'));
+});

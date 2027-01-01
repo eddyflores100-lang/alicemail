@@ -107,6 +107,49 @@ const prefix=p=>p.toUpperCase();
 const callback=ORIGIN+'/api/callback';
 const ref=async(p,email)=>'link/'+p+'/'+await hash(email||'app');
 function configured(e,p){return !!(e[prefix(p)+'_ID']&&e[prefix(p)+'_SECRET'])}
+// GitHub's official device grant: only the owner can start or poll, no client secret.
+const githubDeviceKey='github-device-v1';
+const githubClientId='Ov23linBjfp7BDZ8Kylf'; // Public OAuth application identifier.
+async function githubDevice(e,op){
+  const prior=await box(e,githubDeviceKey), now=Date.now();
+  const old=prior?.value;
+  const display=x=>({status:'pending',userCode:x.userCode,verificationUri:'https://github.com/login/device',interval:x.interval,expires:x.expires});
+  const post=async(url,fields)=>{
+    const res=await fetch(url,{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams(fields),redirect:'error',signal:AbortSignal.timeout(12000)});
+    const body=await res.json();
+    if(body.error==='device_flow_disabled')throw new Problem(409,'Activa Enable Device Flow y guarda en GitHub.');
+    requireThat(res.ok||[400,429].includes(res.status)&&body.error,'GitHub no respondió correctamente.',502);
+    return body;
+  };
+  if(op==='start'){
+    if(old?.expires>now)return display(old);
+    const r=await post('https://github.com/login/device/code',{client_id:githubClientId,scope:'read:user'});
+    requireThat(r.device_code&&/^[A-Z0-9-]{6,16}$/.test(r.user_code)&&r.verification_uri==='https://github.com/login/device','Activa Enable Device Flow en la aplicación de GitHub.',409);
+    const interval=Math.max(5,Number(r.interval)||5),record={deviceCode:r.device_code,userCode:r.user_code,interval,next:now+interval*1000,expires:now+Math.min(900,Number(r.expires_in)||900)*1000};
+    requireThat(await putEncrypted(e,githubDeviceKey,record,prior?.etag||''),'Ya hay otra autorización en curso.',409);
+    return display(record);
+  }
+  requireThat(op==='poll'&&old?.expires>now,'Código caducado. Solicita otro.',409);
+  if(now<old.next)return {status:'pending',retryAfter:Math.ceil((old.next-now)/1000)};
+  const reserved=await putEncrypted(e,githubDeviceKey,{...old,next:now+old.interval*1000},prior.etag);
+  requireThat(reserved,'Otra solicitud está en curso.',409);
+  const r=await post('https://github.com/login/oauth/access_token',{client_id:githubClientId,device_code:old.deviceCode,grant_type:'urn:ietf:params:oauth:grant-type:device_code'});
+  if(r.error==='authorization_pending')return {status:'pending',retryAfter:old.interval};
+  if(r.error==='slow_down'){
+    const interval=Math.max(old.interval+5,Number(r.interval)||0);
+    await putEncrypted(e,githubDeviceKey,{...old,interval,next:Date.now()+interval*1000},reserved.etag);
+    return {status:'pending',retryAfter:interval};
+  }
+  if(r.error||!r.access_token){await e.STORE.delete(githubDeviceKey);throw new Problem(409,'Autorización rechazada o caducada. Solicita otro código.')}
+  requireThat(String(r.scope||'').split(',').every(scope=>['','read:user'].includes(scope)),'Permisos inesperados. Revoca el acceso en GitHub.',403);
+  const user=await api('https://api.github.com/user',r.access_token,{headers:{'User-Agent':'AliceMail'}});
+  requireThat(user.login==='eddyflores100-lang','Autoriza la cuenta de AliceLabs, no otra cuenta.',403);
+  // Only encrypted server-side data: no access token in the response or UI.
+  requireThat((await box(e,githubDeviceKey))?.etag===reserved.etag,'Autorización cancelada o reemplazada.',409);
+  await putEncrypted(e,await ref('GitHub',''),{access:r.access_token,expires:Date.now()+1000*(r.expires_in||31536000)});
+  await e.STORE.delete(githubDeviceKey);
+  return {status:'linked',login:user.login};
+}
 async function start(e,p,email){
   requireThat(Object.hasOwn(configs,p)&&configured(e,p),'Falta configurar el cliente OAuth de '+p,409);
   const verifier=random(),state=random(),[url,,scope]=configs[p];
@@ -226,6 +269,7 @@ async function mailbox(e,{provider:p,email,id,op,read}){
 async function services(e,w){
   const tools={};
   for(const p of ['GitHub','Canva'])tools[p]={ready:configured(e,p),linked:!!await e.STORE.head(await ref(p,''))};
+  tools.GitHub={...tools.GitHub,ready:true,method:'device'};
   tools.Cloudflare={ready:!!e.PAGES_TOKEN,linked:!!e.PAGES_TOKEN};
   tools.Gumroad={ready:!!e.GUMROAD_TOKEN,linked:!!e.GUMROAD_TOKEN};
   const boxes=[];
@@ -318,6 +362,7 @@ export async function route(req,e){
     requireThat(await putEncrypted(e,key,entries,saved?.etag||''),'Conflicto de versión. Actualiza.',409);
     return json({items:inventory(entries,e)});
   }
+  if(path==='github-device'){requireThat(!email&&['start','poll'].includes(b.op));return json(await githubDevice(e,b.op));}
   if(path==='market'){requireThat(clean(b.term).length>=2);return json(await research(clean(b.term,85)))}
   if(path==='agent')return json(await assistant(e,b));
   if(path==='resources')return json({items:await resources(e,p)});
@@ -337,7 +382,7 @@ export async function route(req,e){
   if(path==='mail')return json(await mailbox(e,{...b,email}));
   if(path==='start')return json(await start(e,p,email));
   if(path==='disconnect'&&p!=='Hostinger'){
-    await e.STORE.delete(await ref(p,email));return json({ok:true});
+    await e.STORE.delete(await ref(p,email));if(p==='GitHub')await e.STORE.delete(githubDeviceKey);return json({ok:true});
   }
   throw new Problem(404,'Ruta no disponible.');
 }

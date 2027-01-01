@@ -366,11 +366,23 @@ async function privateAction(act,key){
     case 'refresh':closeModal();return render();
     case 'revise':return editContact(contact);
     case 'revise-save':return updateContact(contact);
+    case 'github-device-poll':{
+      const x=await request('github-device',{op:'poll'});
+      if(x.status==='linked'){closeModal();toast('GitHub conectado: '+x.login);return render()}
+      const node=$('#githubDeviceStatus');if(node)node.textContent='Esperando autorización. Vuelve a comprobar en '+x.retryAfter+' segundos.';
+      return;
+    }
     case 'link':{
       const state=s?boxStatus(s):statusInfo.tools[p];
       if(!state?.ready||p==='Hostinger')return setup(p,state);
       await queue;
       if(dirty)return toast('Guarda los cambios antes de autorizar.');
+      if(p==='GitHub'&&state.method==='device'){
+        const x=await request('github-device',{op:'start'});
+        showModal('Autorizar GitHub por dispositivo', '<p>Abre GitHub y confirma con tu cuenta de AliceLabs. Introduce este código temporal:</p><pre>'+esc(x.userCode)+'</pre>'+
+          external(x.verificationUri,'Abrir GitHub para autorizar')+'<p id="githubDeviceStatus">Después de autorizar, comprueba la conexión.</p>','github-device-poll:GitHub','Comprobar conexión');
+        return;
+      }
       return location.assign((await request('start',params)).url);
     }
     case 'unlink':return showModal('Desvincular',note('Se eliminará el acceso guardado de '+esc(s?.email||p)+' en AliceMail. También puedes revocarlo desde el proveedor.'),'disconnect:'+key,'Desvincular');
