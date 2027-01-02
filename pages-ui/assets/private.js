@@ -58,7 +58,9 @@ function safeURL(s){
 }
 function afterRender(){
   if(route==='outreach')loadOutreach();
-  updateNavCounters();
+  const pulse=$('#mailPulse');
+  if(pulse&&isPrivate&&!example)refreshMailPulse(pulse);
+  if(!$('#operationalDashboard'))updateNavCounters();
   const results=$('#commercialResults');if(results&&!example)refreshCommercialResults(results);
   const dashboard=$('#operationalDashboard');if(dashboard&&!example)refreshOperationalDashboard(dashboard);
   const registryCRM=$('#crmRegistry');if(registryCRM&&!example)renderCRMRegistry(registryCRM);
@@ -71,27 +73,72 @@ function afterRender(){
 async function refreshStatus(node){
   try{
     await queue;
-    const info=await request('status');
+    const forMail=route==='senders';
+    const [info,readings]=await Promise.all([request('status'),
+      forMail?deskCall('status').then(mailReadings).catch(()=>null):null]);
     if(!node.isConnected)return;
     statusInfo=info;
-    node.innerHTML=route==='tools'?toolCards():senderCards();
+    if(!forMail){node.innerHTML=toolCards();return}
+    latestReadings=readings;
+    $('#mailboxTools').innerHTML=mailboxTools();
+    updateMailboxes();
   }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'))}
 }
+// Provider authorization and the last observed inbox reading are separate.
+const mailReadings=snapshot=>new Map(snapshot.boxes.map(row=>[row.id,row]));
+let latestReadings=null,mailSearch='',mailProvider='',mailState='';
+function resetMailboxFilters(){
+  mailSearch='';mailProvider='';mailState='';
+}
+function mailboxTools(){
+  const providers=[...new Map(data.senders.map(s=>[s.provider,boxName(s)])).entries()];
+  if(!latestReadings&&['read','review'].includes(mailState))mailState='';
+  const states=[['','Todos los estados'],...(latestReadings?[['read','Lectura verificada'],['review','Lectura por revisar']]:[]),
+    ...(!example?[['linked','Con autorización'],['unlinked','Sin autorización']]:[])];
+  const options=([key,label],selected)=>`<option value="${esc(key)}" ${key===selected?'selected':''}>${esc(label)}</option>`;
+  return (!latestReadings&&!example?note('No se pudo consultar el historial de lectura. Se muestran las autorizaciones. '+btn('Reintentar','refresh','small')):'')+
+    `<div class="mail-tools card">
+      <label class="search-field">${icon('Search',18)}
+        <input id="mailSearch" aria-label="Buscar buzón" type="search" placeholder="Buscar por correo o nombre" value="${esc(mailSearch)}"></label>
+      <select id="mailProvider" aria-label="Proveedor de correo"><option value="">Todos los proveedores</option>${providers.map(x=>options(x,mailProvider)).join('')}</select>
+      ${example?'':`<select id="mailState" aria-label="Estado del buzón">${states.map(x=>options(x,mailState)).join('')}</select>`}
+      <span id="mailCount" aria-live="polite">${num(data.senders.length)} de ${num(data.senders.length)}</span>
+      <button class="more" data-action="mail-reset">${icon('RotateCcw',15)} Limpiar</button>
+    </div>`;
+}
+function updateMailboxes(){
+  mailSearch=$('#mailSearch').value;mailProvider=$('#mailProvider').value;mailState=$('#mailState')?.value||'';
+  $('#services').innerHTML=senderCards();
+}
 function senders(){
-  return head('Buzones',btn('Revisar todos','desk-inbox','','RefreshCw')+btn('Bandeja','go:inbox','','Inbox')+btn('Añadir buzón','add-sender','primary','Plus'),
-    example?'Abre Mi espacio para registrar un buzón y consultar DNS.':'Autoriza cada cuenta una vez. Usa Probar para comprobar que el proveedor aún acepta la conexión.')+
-    `<div id="services" class="tiles">${example?senderCards():note('Consultando conexiones…')}</div>`;
+  return head('Buzones',btn('Seguimiento','desk-inbox','','MailOpen')+btn('Bandeja','go:inbox','','Inbox')+btn('Añadir buzón','add-sender','primary','Plus'),
+    example?'Abre Mi espacio para registrar un buzón y consultar DNS.':'Usa Probar para comprobar la conexión actual. En Seguimiento puedes revisar la lectura de todos los buzones.')+
+    `<div id="mailboxTools">${example?mailboxTools():''}</div>
+    <div id="services" class="tiles">${example?senderCards():note('Consultando conexiones…')}</div>`;
 }
 function senderCards(){
-  return data.senders.map((s,i)=>{
-    const b=boxStatus(s),ok=verified.has(s.email)&&b?.linked;
+  const query=mailSearch.trim().toLowerCase();
+  const rows=data.senders.filter(s=>{
+    if(mailProvider&&mailProvider!==s.provider)return false;
+    if(query&&![s.name,s.email].some(v=>v?.toLowerCase().includes(query)))return false;
+    const read=latestReadings?.get(s.id)?.status==='Lectura verificada';
+    if(mailState==='read'||mailState==='review')return mailState==='read'?read:!read;
+    if(mailState==='linked'||mailState==='unlinked')return mailState==='linked'?!!boxStatus(s)?.linked:!boxStatus(s)?.linked;
+    return true;
+  });
+  const counter=$('#mailCount');
+  if(counter)counter.textContent=num(rows.length)+' de '+num(data.senders.length);
+  return rows.map((s,i)=>{
+    const b=boxStatus(s),ok=verified.has(s.email)&&b?.linked,reading=latestReadings?.get(s.id);
     return `<article class="card"><div class="panel-title"><span class="tile tone${i%4}">${icon('Mail')}</span>
       <span class="badge ${ok?'green':'amber'}">${example?'Ejemplo':ok?'Verificado':b?.linked?'Vinculado':b?.ready?'Por autorizar':'Falta configurar'}</span></div>
       <h2>${esc(s.name)}</h2><p>${esc(s.email)}</p>${s.email==='contacto@alicelabs.site'&&data.senders.some(x=>x.email==='legal@alicelabs.site')?'<small>Revisa el alias en Hostinger</small>':''}<small>${esc(boxName(s))}</small>
+      ${latestReadings?`<div class="read-status"><span>${icon(reading?.status==='Lectura verificada'?'CheckCheck':'CircleDashed',16)} ${esc(reading?.status||'Sin revisar')}</span>
+        ${reading?.reason?esc(reading.reason)+' · ':''}${reading?.checked?esc(deskDate(reading.checked)):''}</div>`:''}
       <div class="actions">${b?.linked?btn('Probar','check:'+s.id,'small primary')+btn('Abrir','openbox:'+s.id,'small')+
       (s.provider!=='Hostinger'?btn('Desvincular','unlink:'+s.id,'small'):'')+(b?.replyEligible?btn(b.replyReady?'Respuestas listas':'Autorizar respuestas','reply-activate:'+s.id,'small'):''):btn(b?.ready?'Autorizar':'Configurar','link:'+s.id,'small primary')}
       ${btn('DNS','dns:'+s.id,'small','ShieldCheck')}</div></article>`;
-  }).join('')||empty('Mail','Registra un buzón');
+  }).join('')||(data.senders.length?empty('Search','No hay buzones con estos filtros',btn('Limpiar filtros','mail-reset','small')):empty('Mail','Registra un buzón'));
 }
 function addSender(){
   if(example)return workspace();
@@ -174,14 +221,27 @@ function activityChart(s){
   const from=local(start),to=local(end),mapping=new Map((s.timeline||[]).map(r=>[r.date,r]));
   const days=Array.from({length:period},(_,i)=>{const date=local(new Date(start.getTime()+i*86400000));return mapping.get(date)||{date,mail:0,crm:0}});
   const max=Math.max(1,...days.map(d=>Math.max(d.mail,d.crm)));
-  return '<div class="oper-chart" aria-label="Actividad diaria en Quito">'+days.map((d,i)=>'<button class="oper-bar-day" data-action="crm-day:'+esc(d.date)+'" title="'+esc(crmDate(d.date)+': '+d.mail+' correos; '+d.crm+' contactos registrados')+'"><span class="oper-bars"><i class="oper-mail" style="height:'+Math.round(d.mail/max*100)+'%"></i><i class="oper-crm" style="height:'+Math.round(d.crm/max*100)+'%"></i></span>'+((i%Math.max(1,Math.floor(period/7))===0||i===period-1)?'<small>'+esc(d.date.slice(8)+'/'+d.date.slice(5,7))+'</small>':'<small aria-hidden="true">&nbsp;</small>')+'</button>').join('')+'</div><div class="oper-legend"><span>■ Correos enviados</span><span>■ Fichas con contacto registrado</span></div><small>'+esc(crmDate(from)+' a '+crmDate(to))+' · hora de Quito. Pulsa un día para abrir sus correos.</small>';
+  const marks=Array.from({length:period===7?7:6},(_,i)=>days[Math.round(i*(days.length-1)/(period===7?6:5))].date);
+  const count=k=>days.reduce((sum,r)=>sum+r[k],0);
+  return `<div class="activity-key">
+    <span class="tone0"><i class="dot"></i>Correos enviados <b>${num(count('mail'))}</b></span>
+    <span class="tone1"><i class="dot"></i>Fichas CRM <b>${num(count('crm'))}</b></span>
+  </div>
+  <div class="daily-bars" role="group" aria-label="Actividad diaria en Quito">${days.map(d=>{
+    const label=esc(crmDate(d.date)+' · '+d.mail+' correos · '+d.crm+' fichas');
+    return `<button data-action="crm-day:${esc(d.date)}" title="${label}" aria-label="${label}">
+      <i style="height:${d.mail/max*100}%"></i><i style="height:${d.crm/max*100}%"></i>
+    </button>`;
+  }).join('')}${!count('mail')&&!count('crm')?'<div class="no-points">Sin registros en este período</div>':''}</div>
+  <div class="daily-dates">${marks.map(x=>`<button data-action="crm-day:${esc(x)}" aria-label="Ver correos del ${esc(crmDate(x))}">${x.slice(8)}/${x.slice(5,7)}</button>`).join('')}</div>
+  <small>Hora de Quito · Pulsa una fecha para ver los correos de ese día.</small>`;
 }
 async function refreshCommercialResults(node){
   try{
     const s=await request('operational-dashboard');if(!node.isConnected)return;syncNavCounters(s);
     const groups=Object.entries(s.mailGroups||{}).sort((a,b)=>b[1]-a[1]),max=Math.max(1,...groups.map(g=>g[1]));
     const status=s.crmStatus||{};
-    const comparison=groups.map(([g,n])=>'<button class="result-row" data-action="crm-campaign:'+esc(g)+'"><span>'+esc(g==='AliceLabs'?'AliceLabs · trabajo y clientes':g)+'</span><b>'+num(n)+'</b><i style="width:'+Math.round(n/max*100)+'%"></i></button>').join('');
+    const comparison=groups.map(([g,n])=>'<button class="result-row" data-action="crm-campaign:'+encodeURIComponent(g)+'"><span>'+esc(g==='AliceLabs'?'AliceLabs · trabajo y clientes':g)+'</span><b>'+num(n)+'</b><i style="width:'+Math.round(n/max*100)+'%"></i></button>').join('');
     const states=[['Interesados',status.Interesado||0,'hot'],['Respondieron',status['Respondió']||0,'hot'],['Rebotes',status.Rebote||0,'bounces'],['No interesados',status['No interesado']||0,'no-contact'],['Afiliados confirmados',status['Afiliado confirmado']||0,'hot']];
     node.innerHTML='<div class="metrics">'+[['Correos registrados',s.mailCount,'mail'],['Destinatarios únicos',s.recipientCount,'recipients'],['Rebotes CRM',status.Rebote||0,'bounces'],['Revisitas',s.revisits?.upcomingCount||0,'revisit']].map(([l,n,k])=>'<article class="card">'+drillKpi(l,num(n),k)+'</article>').join('')+'</div>'+
       '<div class="split"><section class="card"><h2>Volumen y actividad por día</h2>'+activityChart(s)+'</section><section class="card"><h2>Comparación por campaña</h2><p>Mensajes registrados, no contactos únicos.</p>'+comparison+'</section><section class="card"><h2>Resultados comerciales</h2><div class="facts">'+states.map(([l,n,k])=>drillKpi(l,num(n),k)).join('')+'</div><p>Estos estados provienen de fichas CRM, no son porcentajes de entrega ni ingresos.</p></section><section class="card"><h2>Medición y calidad</h2><div class="facts"><div>Aperturas<b>No medido</b></div><div>Clics<b>No medido</b></div><div>Entregas confirmadas<b>No medido</b></div><div>Ventas atribuidas<b>No verificadas</b></div></div>'+note('No se inventan aperturas, clics ni tasas. Los registros de Enviados no prueban recepción.')+'</section></div>';
@@ -190,23 +250,50 @@ async function refreshCommercialResults(node){
 async function refreshOperationalDashboard(node){
   try{
     const s=await request('operational-dashboard');if(!node.isConnected)return;syncNavCounters(s);
-    const groups=['AliceLabs','Gumroad','Hotmart'];
-    const stats=[
-      ['Contactos nuevos',data.contacts.length,'CRM: '+num(s.recipientCount)+' destinatarios únicos anteriores','Users'],
-      ['Campañas creadas',data.campaigns.length,'3 grupos comerciales anteriores','Megaphone'],
-      ['Diseños creados',data.designs.length,'Diseños del espacio actual','Paintbrush'],
-      ['Oportunidades',data.opportunities.length,'CRM: '+num(s.crmStatus.Interesado||0)+' interesados · '+num(s.crmStatus['Respondió']||0)+' respuestas','Target']
+    const totals=[
+      ['Correos enviados',s.mailCount,'Historial de envíos','Send','crm-open:mail'],
+      ['Destinatarios',s.recipientCount,'Correos únicos','Users','crm-open:recipients'],
+      ['Respondieron',s.crmStatus['Respondió']||0,'Estado en el CRM','MessageSquareReply','crm-status:Respondió'],
+      ['Rebotes',s.crmStatus.Rebote||0,'Estado en el CRM','ShieldAlert','crm-status:Rebote']
     ];
-    const days=(s.timeline||[]).slice(-period),max=Math.max(1,...days.map(d=>Math.max(d.mail,d.crm)));
-    const bars=days.map((d,i)=>'<div class="oper-bar-day" title="'+esc(d.date+': '+d.mail+' correos; '+d.crm+' fichas')+'"><i class="oper-mail" style="height:'+Math.round(d.mail/max*100)+'%"></i><i class="oper-crm" style="height:'+Math.round(d.crm/max*100)+'%"></i></div>').join('');
-    const campaignRows=groups.map(g=>{const t=s.crmGroups[g]||{},count=Object.values(t).reduce((a,b)=>a+b,0);return '<div class="product-row"><span class="tile">'+icon('Megaphone')+'</span><div><b>'+esc(g==='AliceLabs'?'AliceLabs · búsqueda de trabajo':g+' · afiliación')+'</b><small>'+num(s.mailGroups[g]||0)+' correos identificados · '+num(count)+' fichas CRM · '+num(t.Rebote||0)+' rebotes</small></div><span class="badge">Histórica</span></div>'}).join('');
-    const audience=Object.entries(s.crmGroups).map(([g,t])=>{const n=Object.values(t).reduce((a,b)=>a+b,0);return '<div class="oper-audience-row"><span>'+esc(g)+'</span><b>'+num(n)+'</b><div><i style="width:'+Math.round(n/s.crmCount*100)+'%"></i></div></div>'}).join('');
-    const revisits=(s.revisits?.items||[]).map(r=>'<div class="product-row"><span class="tile">'+icon('CalendarDays')+'</span><div><b>'+esc(r.company)+'</b><small>'+esc(r.date+' · '+r.status+' · '+r.next)+'</small></div></div>').join('');
-    node.innerHTML='<div class="metrics">'+stats.map(([name,n,caption,ic],i)=>'<article class="card tone'+i+'"><div class="kpi-name"><span class="tile">'+icon(ic,17)+'</span>'+esc(name)+'</div><strong>'+num(n)+'</strong><small>'+esc(caption)+'</small></article>').join('')+'</div>'+
-      '<div class="split"><section class="card"><div class="panel-title"><h2>Actividad del espacio</h2><span class="badge green">Datos reales</span></div><div class="facts">'+drillKpi('Correos registrados',num(s.mailCount),'mail')+drillKpi('Destinatarios únicos',num(s.recipientCount),'recipients')+drillKpi('Rebotes CRM',num(s.crmStatus.Rebote||0),'bounces')+'<div>Aperturas y clics<b>No medidos</b></div></div>'+activityChart(s)+'</section>'+
-      '<section class="card"><h2>Audiencia comercial</h2><p>'+num(s.crmCount)+' fichas por grupo · '+num(s.recipientCount)+' destinatarios históricos únicos. No es una lista de envío.</p>'+audience+'</section>'+
-      '<section class="card"><h2>Campañas recientes</h2>'+campaignRows+'<div class="actions">'+btn('Ver campañas','go:campaigns')+'</div></section>'+
-      '<section class="card"><h2>Próximas revisitas</h2><p>'+num(s.revisits?.upcomingCount||0)+' programadas · '+num(s.revisits?.overdueCount||0)+' vencidas</p>'+revisits+'<div class="actions">'+btn('Abrir CRM','go:crm')+'</div></section></div><div class="split">'+recentCampaigns()+taskCard()+'</div>';
+    const groups=Object.entries(s.crmGroups).map(([g,t])=>[g,Object.values(t).reduce((a,b)=>a+b,0)]).sort((a,b)=>b[1]-a[1]);
+    const resources=[
+      ['Contactos',data.contacts.length,'audiences','Users'],
+      ['Campañas',data.campaigns.length,'campaigns','Megaphone'],
+      ['Diseños',data.designs.length,'studio','Paintbrush'],
+      ['Oportunidades',data.opportunities.length,'crm','Target']
+    ];
+    const campaigns=Object.entries(s.mailGroups||{}).sort((a,b)=>b[1]-a[1]).map(([g,n],i)=>{
+      const info=s.crmGroups[g]||{},count=Object.values(info).reduce((a,b)=>a+b,0);
+      return `<button class="recent-item tone${i%4}" data-action="crm-campaign:${encodeURIComponent(g)}">
+        <span class="tile">${icon('Megaphone')}</span>
+        <span class="truncate"><b>${esc(g)}</b><small>${num(count)} fichas · ${num(info.Rebote||0)} rebotes</small></span>
+        <span class="recent-stat"><b>${num(n)}</b><small>Enviados</small></span>${icon('ChevronRight',15)}</button>`;
+    }).join('');
+    const revisits=(s.revisits?.items||[]).map(r=>`<div class="product-row"><span class="tile tone0">${icon('CalendarDays')}</span>
+      <div><b>${esc(r.company)}</b><small>${esc([crmDate(r.date),r.status,r.next].filter(Boolean).join(' · '))}</small></div></div>`).join('');
+    node.innerHTML=`<div class="metrics">${totals.map(([name,n,caption,ic,act],i)=>`<button class="card kpi tone${i}" data-action="${act}">
+      <span class="kpi-name"><span class="tile">${icon(ic,17)}</span>${esc(name)}</span>
+      <strong>${num(n)}</strong><span class="muted">${esc(caption)} ${icon('ArrowUpRight',14)}</span></button>`).join('')}</div>
+      <div class="split">
+        <section class="card mail-activity">
+          <div class="panel-title"><h2>Actividad diaria</h2>${periodPicker()}</div>
+          <div id="activityPlot">${activityChart(s)}</div>
+        </section>
+        ${distributionCard(groups,s.crmCount,true)}
+      </div>
+      <nav class="card workspace-counts" aria-label="Contenido de mi espacio">${resources.map(([label,value,key,ic])=>
+        `<a href="#${key}">${icon(ic,17)} ${label} <b>${num(value)}</b></a>`).join('')}</nav>
+      <div class="split">
+        <section class="card recent"><div class="panel-title"><h2>Historial por campaña</h2>${moreLink('reports','Ver resultados')}</div>
+          <div class="recent-rows">${campaigns||empty('Mail','Sin envíos registrados')}</div>
+          <small>Aperturas y clics sin medir. El historial de envíos no confirma entregas.</small>
+        </section>
+        <section class="card"><div class="panel-title"><h2>Revisitas del CRM</h2>${iconBtn('ArrowUpRight','Ver revisitas','crm-open:revisit')}</div>
+          <p>${num(s.revisits?.upcomingCount||0)} programadas · ${num(s.revisits?.overdueCount||0)} vencidas</p>${revisits}
+          ${btn('Abrir CRM','go:crm','small')}</section>
+        ${recentCampaigns()}${taskCard()}
+      </div>`;
   }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'))}
 }
 let crmKind='recipients',crmPage=0,crmQuery='',crmGroup='',crmFolder='',crmStatus='',crmDay='',crmRows=[],crmStages=[];
@@ -531,9 +618,10 @@ async function privateAction(act,key){
   }
   switch(act){
     case 'crm-open':return openCRMDestination(key);
-    case 'crm-campaign':return openCRMDestination('mail',key);
+    case 'crm-campaign':return openCRMDestination('mail',decodeURIComponent(key));
+    case 'crm-audience':return openCRMDestination('crm',decodeURIComponent(key));
     case 'crm-day':return openCRMDestination('mail','',key);
-    case 'crm-status':resetCRM();crmKind='crm';crmStatus=key;return renderCRMRegistry($('#crmRegistry'));
+    case 'crm-status':resetCRM();crmKind='crm';crmStatus=key;return route==='crm'?renderCRMRegistry($('#crmRegistry')):go('crm',true);
     case 'crm-folder':crmKind='crm';crmFolder=key;crmStatus='';crmPage=0;crmQuery='';crmGroup='';crmDay='';return renderCRMRegistry($('#crmRegistry'));
     case 'crm-home':resetCRM();closeModal();return renderCRMRegistry($('#crmRegistry'));
     case 'crm-back':closeModal();return renderCRMRegistry($('#crmRegistry'));
@@ -549,6 +637,15 @@ async function privateAction(act,key){
     case 'history-next':historyPage++;return readHistory();
     case 'retry':return queueSave();
     case 'refresh':closeModal();return render();
+    case 'pulse-reload':{
+      const node=$('#mailPulse');
+      if(!node||example||node.getAttribute('aria-busy')==='true')return;
+      node.setAttribute('aria-busy','true');
+      try{await refreshMailPulse(node)}finally{node.removeAttribute('aria-busy')}
+      return;
+    }
+    case 'mail-filter':resetMailboxFilters();mailState=key;return go('senders');
+    case 'mail-reset':resetMailboxFilters();$('#mailboxTools').innerHTML=mailboxTools();updateMailboxes();$('#mailSearch').focus();return;
     case 'revise':return editContact(contact);
     case 'revise-save':return updateContact(contact);
     case 'github-device-poll':{
@@ -707,10 +804,12 @@ async function privateAction(act,key){
   }
 }
 document.addEventListener('input',e=>{
+  if(e.target.id==='mailSearch')updateMailboxes();
   if(e.target.id==='productSearch')$('#productRows').innerHTML=productRows(val('productSearch'),val('order'));
 });
 document.addEventListener('change',e=>{
   switch(e.target.id){
+    case 'mailProvider':case 'mailState':updateMailboxes();break;
     case 'mailFilter':messageRows();break;
     case 'mailbox':loadTicket++;messages=[];$('#messages').textContent='Pulsa Leer bandeja.';break;
     case 'order':$('#productRows').innerHTML=productRows(val('productSearch'),val('order'));break;

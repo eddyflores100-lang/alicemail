@@ -1,5 +1,13 @@
 'use strict';
 const deskTabs=[['home','Equipo','LayoutDashboard'],['inbox','Seguimiento','MailOpen'],['launch','Envíos','Send'],['research','Prospección','Globe2'],['market','Mercado','ChartLine']];
+const deskAgents=[
+  ['Send','Envío multicuenta','Comprueba el remitente, la lista y los permisos antes de enviar cada paso.','desk-tab:launch','Revisar envíos','Envíos'],
+  ['SquarePen','Redacción y diseño','Crea tres correos y una página para el producto, público e idioma que elijas.','go:agents','Redactar con IA','Redacción'],
+  ['MailOpen','Bandeja y seguimiento','Detecta respuestas, solicitudes de baja y posibles rebotes. Identifica qué seguimiento revisar.','desk-tab:inbox','Revisar mensajes','Seguimiento'],
+  ['ChartLine','Análisis de mercado','Compara el catálogo con las señales de demanda y propone un enfoque comercial.','desk-tab:market','Evaluar productos','Mercado'],
+  ['Globe2','Prospección web','Busca empresas en fuentes públicas y descubre temas en noticias y redes. Conserva la procedencia.','desk-tab:research','Buscar oportunidades','Prospección'],
+  ['ShieldCheck','Control de audiencia','Revisa contactos sin permiso, duplicados y exclusiones antes de trabajar con una lista.','go:audiences','Abrir audiencias','Audiencias']
+ ];
 let deskTab='home',deskCampaign='',deskStep=0,deskPreview=null,deskSnapshot=null,deskFeed=null,deskRank=null,deskEditorial=null,deskQuery='',deskCity='quito',deskBusy=false;
 const deskInfo={boxes:[],items:[],followups:[],history:[],blocked:0};
 const cityOptions=[['quito','Quito'],['guayaquil','Guayaquil'],['bogota','Bogotá'],['lima','Lima'],['miami','Miami'],['houston','Houston'],['mexico','Ciudad de México'],['madrid','Madrid'],['saopaulo','São Paulo']];
@@ -48,19 +56,11 @@ function drawDesk(){
   const node=$('#outreachDesk');if(!node)return;
   const s=deskSnapshot||deskInfo;
   if(deskTab==='home'){
-    const agents=[
-      ['Send','Envío multicuenta','Comprueba el remitente, la lista y los permisos antes de enviar cada paso.','desk-tab:launch','Revisar envíos'],
-      ['SquarePen','Redacción y diseño','Crea tres correos y una página para el producto, público e idioma que elijas.','go:agents','Redactar con IA'],
-      ['MailOpen','Bandeja y seguimiento','Detecta respuestas, solicitudes de baja y posibles rebotes. Identifica qué seguimiento revisar.','desk-tab:inbox','Revisar mensajes'],
-      ['ChartLine','Análisis de mercado','Compara el catálogo con las señales de demanda y propone un enfoque comercial.','desk-tab:market','Evaluar productos'],
-      ['Globe2','Prospección web','Busca empresas en fuentes públicas y descubre temas en noticias y redes. Conserva la procedencia.','desk-tab:research','Buscar oportunidades'],
-      ['ShieldCheck','Control de audiencia','Revisa contactos sin permiso, duplicados y exclusiones antes de trabajar con una lista.','go:audiences','Abrir audiencias']
-    ];
     const figures=[[s.boxes.filter(x=>x.status==='Lectura verificada').length+' / '+data.senders.length,'Buzones comprobados'],[s.followups.filter(x=>x.action==='Revisar hoy'||x.action==='Revisar CRM').length,'Por revisar'],[data.campaigns.filter(c=>c.example==null).length,'Borradores'],[s.history.filter(x=>x.status==='sent').length,'Envíos confirmados']];
     node.innerHTML=`<section class="card desk-hero"><div class="panel-title"><h2>Actividad del equipo</h2>${btn('Revisar buzones','desk-scan','small','RefreshCw')}</div>
       <div class="desk-counts">${figures.map(([n,title])=>`<div><strong>${n}</strong><small>${title}</small></div>`).join('')}</div>
       <small>${esc(deskDate(s.at))} · Hora de Quito · ${s.connected?'MailerLite configurado':'MailerLite por conectar'}</small></section>
-      <div class="tiles desk-team">${agents.map(([ic,name,desc,act,label],i)=>`<article class="card"><div class="panel-title"><span class="tile tone${i%4}">${icon(ic,21)}</span><small>0${i+1}</small></div><h2>${name}</h2><p>${desc}</p>${btn(label,act,'small','ArrowRight')}</article>`).join('')}</div>`;
+      <div class="tiles desk-team">${deskAgents.map(([ic,name,desc,act,label],i)=>`<article class="card"><div class="panel-title"><span class="tile tone${i%4}">${icon(ic,21)}</span><small>0${i+1}</small></div><h2>${name}</h2><p>${desc}</p>${btn(label,act,'small','ArrowRight')}</article>`).join('')}</div>`;
   }
   if(deskTab==='inbox')node.innerHTML=deskInbox(s);
   if(deskTab==='launch')node.innerHTML=deskLaunch(s);
@@ -162,7 +162,7 @@ async function outreachAction(act,key){
   await queue;if(dirty)return toast('Guarda los cambios pendientes antes de continuar.');
   if(act==='monitor'){await deskCall('monitor',{enabled:!deskSnapshot.monitor});return loadOutreach()}
   if(act==='reload')return loadOutreach();
-  if(act==='scan'){deskTab='inbox';$$('.desk-tabs button').forEach(b=>b.classList.toggle('primary',b.dataset.action==='desk-tab:inbox'));return loadOutreach('scan')}
+  if(act==='scan'){deskTab='inbox';history.replaceState(null,'','#'+routeFragment());$$('.desk-tabs button').forEach(b=>b.classList.toggle('primary',b.dataset.action==='desk-tab:inbox'));return loadOutreach('scan')}
   if(act==='produce'){
     const node=$('#deskProgress'),language=val('deskLanguage');
     deskBusy=true;node.innerHTML=deskWait('Evaluando el catálogo, escribiendo y revisando…');

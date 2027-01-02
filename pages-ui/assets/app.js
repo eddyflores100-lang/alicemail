@@ -66,15 +66,21 @@ function toast(msg){
   t.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.remove('show'),3000);
 }
 function currentRoute(){
-  const key=location.hash.slice(1);
+  const [key,tab]=location.hash.slice(1).split('/');
+  if(key==='outreach')deskTab=deskTabs.some(([k])=>k===tab)?tab:'home';
   return Object.hasOwn(routes,key)?key:'overview';
+}
+function routeFragment(key=route){
+  return key==='outreach'&&deskTab!=='home'?key+'/'+deskTab:key;
 }
 function go(key,keep=false,fromHistory=false){
   closeModal();menu(false);if(key==='crm'&&!keep)resetCRM();
   if(!keep){listFilter='';campaignFilter='';contactPage=0}
   selectedDesign=null;
   if(!Object.hasOwn(routes,key))key='overview';
-  if(!fromHistory&&location.hash!=='#'+key)history.pushState(null,'','#'+key);
+  if(key!=='senders')resetMailboxFilters();
+  const hash='#'+routeFragment(key);
+  if(!fromHistory&&location.hash!==hash)history.pushState(null,'',hash);
   route=key;render();window.scrollTo(0,0);
 }
 function finish(msg,key=route,keep=false) {
@@ -120,7 +126,8 @@ function shell() {
   $('#topbar').innerHTML=`<button class="round" id="menuToggle" aria-label="Abrir menú" aria-controls="sidebar" aria-expanded="false" data-action="menu">${icon('Menu')}</button>
     <button class="quick-search" data-action="search" aria-label="Buscar en AliceMail">${icon('Search',18)}<span>Buscar en AliceMail...</span><kbd>Ctrl K</kbd></button>
     <div class="top-right">
-      <button class="mode" data-action="workspace" title="Cambiar espacio"><i></i><span>${example?'Datos de ejemplo':'Mi espacio'}</span>${icon('ChevronDown',14)}</button>
+      <button class="mode" data-action="workspace" title="Cambiar espacio" aria-label="${example?'Datos de ejemplo':'Mi espacio'} · Cambiar espacio"><i></i><span>${example?'Demo':'Mi espacio'}</span>${icon('ChevronDown',14)}</button>
+      ${example?`<a class="login-link" href="${privateOrigin}/#${routeFragment()}" aria-label="Entrar a mi espacio">Entrar<span> a mi espacio</span> ${icon('ArrowUpRight',15)}</a>`:''}
       <button class="round palette" aria-label="Cambiar tema" title="Cambiar tema" data-action="theme"><span></span></button>
       <button class="round bell" aria-label="Notificaciones" title="Notificaciones" data-action="alerts">${icon('Bell',18)}${openTasks().length?'<i></i>':''}</button>
       <button class="round profile" aria-label="Perfil de AliceLabs" title="Perfil de AliceLabs" data-action="profile">AL</button>
@@ -512,7 +519,7 @@ function action(raw){
     case 'workspace':return workspace();
     case 'own':case 'sample':
       if((act==='sample')===example)return closeModal();
-      return location.assign((example?privateOrigin:'https://alicemail.pages.dev')+'/#'+route);
+      return location.assign((example?privateOrigin:'https://alicemail.pages.dev')+'/#'+routeFragment());
     case 'logout':return location.assign('/cdn-cgi/access/logout');
     case 'theme':return appearance();
     case 'look':theme=key;write('localStorage','alicemail-look',theme);applyLook();return closeModal();
@@ -579,7 +586,9 @@ document.addEventListener('click',e=>{
   const link=e.target.closest('a[href^="#"]');
   if(link&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
     e.preventDefault();const key=link.hash.slice(1);
-    if(key==='pageContent')$('#pageContent').focus();else go(key);
+    if(key==='pageContent')$('#pageContent').focus();
+    else if(key==='outreach')deskMenu('home');
+    else go(key);
   }
   if(e.target===modal){
     const r=modal.getBoundingClientRect();
@@ -596,7 +605,12 @@ document.addEventListener('change',e=>{
   if(e.target.id==='typeFilter'){kindFilter=e.target.value;contactPage=0;updateContacts()}
   if(['campaignKind','campaignAudience'].includes(e.target.id))reach();
   if(e.target.id==='listFilter'){listFilter=e.target.value;contactPage=0;updateContacts()}
-  if(e.target.id==='period'){period=Number(e.target.value);render();$('#period').focus({preventScroll:true})}
+  if(e.target.id==='period'){
+    period=Number(e.target.value);
+    const chart=$('#activityPlot');
+    if(chart&&navSummary)chart.innerHTML=activityChart(navSummary);
+    else{render();$('#period')?.focus({preventScroll:true})}
+  }
   if(e.target.id==='csvFile'){previewFile(e.target.files[0]);e.target.value=''}
 });
 document.addEventListener('keydown',e=>{

@@ -10,10 +10,56 @@ function periodPicker() {
     ${[7,30,90].map(n=>`<option value="${n}" ${period===n?'selected':''}>Últimos ${n} días</option>`).join('')}
   </select>${icon('ChevronDown',15)}</label>`;
 }
+function agentBar(){
+  return `<section class="agent-bar" aria-label="Centro de outreach">
+    <div class="agent-strip">
+      <button class="agent-intro" data-action="desk-tab:home">
+        <b>Centro de outreach</b>
+        <span>Ver los ${deskAgents.length} agentes ${icon('ArrowRight',16)}</span>
+        <svg class="flight" aria-hidden="true" viewBox="0 0 128 90" fill="none">
+          <path d="M0 92C49 63 45 32 23 46C4 59 42 95 80 42" stroke="currentColor" stroke-dasharray="4 5" stroke-linecap="round" stroke-width="1.5" opacity=".7"/>
+          <g class="fold">
+            <path d="M51 33L119 10L72 44Z" fill="#fff"/>
+            <path d="M72 44L119 10L78 63Z" fill="currentColor"/>
+            <path d="M78 63L82 46L94 48Z" fill="#164541"/>
+            <path d="M77 44L119 10L102 65Z" fill="currentColor"/>
+            <path d="M77 44L119 10L102 65Z" fill="#fff" fill-opacity=".5"/>
+          </g>
+        </svg>
+      </button>
+      <nav class="quick-agents" aria-label="Accesos a los agentes">${[4,3,1,5,0,2].map(i=>{
+        const [ic,name,,act,,label]=deskAgents[i];
+        return `<button data-action="${act}" title="${name}">${icon(ic,22)}${label}</button>`;
+      }).join('')}</nav>
+    </div>
+    ${isPrivate&&!example?'<div id="mailPulse" aria-live="polite">Consultando la última revisión de los buzones…</div>':''}
+  </section>`;
+}
+async function refreshMailPulse(node){
+  try{
+    await queue;
+    const snapshot=await deskCall('status');
+    if(!node.isConnected)return;
+    const readings=mailReadings(snapshot);
+    const count=data.senders.filter(s=>readings.get(s.id)?.status==='Lectura verificada').length;
+    const pending=data.senders.length-count;
+    const follow=snapshot.followups.filter(x=>x.action==='Revisar hoy'||x.action==='Revisar CRM').length;
+    node.innerHTML=`<div class="pulse-state">
+      ${icon('Clock',17)}<div><b>${snapshot.monitor?'Buzones · Monitor cada 4 h':'Buzones · Monitor en pausa'}</b>
+      <small>${snapshot.at?'Última revisión · '+esc(deskDate(snapshot.at))+' (Quito)':'Sin revisiones registradas'}</small></div>
+      ${iconBtn('RefreshCw','Actualizar estado guardado','pulse-reload')}</div>
+      <div class="pulse-links"><button data-action="mail-filter:read">${icon('CheckCheck',18)}<strong>${num(count)}</strong> Con lectura verificada</button>
+      <button data-action="mail-filter:review">${icon('CircleDashed',17)}<strong>${num(pending)}</strong> Por revisar</button>
+      <button data-action="desk-tab:inbox">${icon('CalendarClock',17)}<strong>${num(follow)}</strong> Seguimientos pendientes</button></div>`;
+  }catch{
+    if(node.isConnected)node.innerHTML=`<span>No se pudo consultar el estado de los buzones.</span>${btn('Reintentar','pulse-reload','small','RefreshCw')}`;
+  }
+}
 function overview(){
-  if(isPrivate&&!example)return head('Resumen general',periodPicker()+btn('Nueva campaña','new-campaign','primary','Plus'))+'<div id="operationalDashboard">Cargando actividad comercial…</div>';
+  const header=head('Resumen general',(example?periodPicker():btn('Ver resultados','go:reports','','ChartLine'))+btn('Nueva campaña','new-campaign','primary','Plus'))+agentBar();
+  if(isPrivate&&!example)return header+'<div id="operationalDashboard">Cargando actividad comercial…</div>';
   const series=analytics(data,example,period);
-  return head('Resumen general',periodPicker()+btn('Nueva campaña','new-campaign','primary','Plus'))+
+  return header+
     commercialHistory()+metrics(series)+`<div class="split">
     ${performanceCard(series)}${audienceCard()}
     ${recentCampaigns()}${taskCard()}
@@ -149,20 +195,24 @@ function bindChart() {
 }
 function audienceCard(){
   const groups=audienceGroups(data.contacts),total=data.contacts.length;
+  return distributionCard(groups,total);
+}
+function distributionCard(groups,total,crm=false){
+  const target=crm?'crm-open:crm':'go:audiences',label=crm?'Fichas CRM':'Contactos';
   let offset=0;
   const unit=2*Math.PI*76/100;
   const arcs=groups.map(([name,count],i)=>{
-    const len=count*100/total, gap=groups.length>1?Math.min(len*.14,.95):0;
-    const arc=`<circle class="tone${i}" cx="90" cy="90" r="76" fill="none" stroke="var(--color)" stroke-width="20" stroke-dasharray="${(len-gap)*unit} ${(100-len+gap)*unit}" stroke-dashoffset="${(-offset-gap/2)*unit}" transform="rotate(-90 90 90)"><title>${esc(name)} · ${num(count)}</title></circle>`;
+    const len=count*100/Math.max(1,total), gap=groups.length>1?Math.min(len*.14,.95):0;
+    const arc=`<circle class="tone${i%4}" cx="90" cy="90" r="76" fill="none" stroke="var(--color)" stroke-width="20" stroke-dasharray="${(len-gap)*unit} ${(100-len+gap)*unit}" stroke-dashoffset="${(-offset-gap/2)*unit}" transform="rotate(-90 90 90)"><title>${esc(name)} · ${num(count)}</title></circle>`;
     offset+=len;
     return arc;
   }).join('');
-  return `<section class="card audience-panel"><div class="panel-title"><h2>Audiencia</h2>${linkIcon('audiences','Ver audiencias')}</div>
-    <div class="audience-info"><button class="donut" data-action="go:audiences" aria-label="Ver ${num(total)} contactos">
+  return `<section class="card audience-panel"><div class="panel-title"><h2>${crm?'Audiencia comercial':'Audiencia'}</h2>${crm?iconBtn('ArrowUpRight','Abrir fichas del CRM',target):linkIcon('audiences','Ver audiencias')}</div>
+    <div class="audience-info"><button class="donut" data-action="${target}" aria-label="Ver ${num(total)} ${label.toLowerCase()}">
       <svg aria-hidden="true" viewBox="0 0 180 180"><circle cx="90" cy="90" r="76" stroke="var(--line)" stroke-width="20" fill="none"/>${arcs}</svg>
-      <span><b>${num(total)}</b>Contactos</span></button>
-      <div class="breakdown">${groups.map(([name,n],i)=>`<button class="tone${i}" data-action="list:${i}">
-        <i class="dot"></i><span class="truncate">${esc(name)}</span><b>${num(n)}</b><small>${pct(100*n/total)}</small></button>`).join('')||btn('Importar CSV','import','','Upload')}</div>
+      <span><b>${num(total)}</b>${label}</span></button>
+      <div class="breakdown">${groups.map(([name,n],i)=>`<button class="tone${i%4}" title="${esc(name)}" data-action="${crm?'crm-audience:'+encodeURIComponent(name):'list:'+i}">
+        <i class="dot"></i><span class="truncate">${esc(name)}</span><b>${num(n)}</b><small>${pct(100*n/Math.max(total,1))}</small></button>`).join('')||(crm?'Sin fichas comerciales':btn('Importar CSV','import','','Upload'))}</div>
     </div></section>`;
 }
 function sortedCampaigns(){
