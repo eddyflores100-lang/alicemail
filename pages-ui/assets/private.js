@@ -597,9 +597,10 @@ async function privateAction(act,key){
       return location.assign((await request('start',params)).url);
     }
     case 'reply-activate':{
-      if(!s||!boxStatus(s)?.replyEligible)return toast('Solo Gmail principal.');
+      if(!s||!boxStatus(s)?.replyEligible)return toast('Solo buzón principal.');
       if(boxStatus(s)?.replyReady)return toast('Permiso concedido. Responde desde Bandeja.');
-      if(location.origin!=='https://alicemail.pages.dev')return location.assign(privateOrigin+'/#senders');
+      if(s.provider==='Gmail'&&location.origin!=='https://alicemail.pages.dev')return location.assign(privateOrigin+'/#senders');
+      if(s.provider==='Microsoft'&&location.origin!=='https://alicemail.alicelabs.space')return location.assign('https://alicemail.alicelabs.space/#senders');
       if(!confirm('¿Autorizar envío de respuestas individuales desde '+s.email+'? No activa campañas ni envíos automáticos.'))return;
       return location.assign((await request('start',{...params,reply:true})).url);
     }
@@ -638,7 +639,8 @@ async function privateAction(act,key){
     case 'reply-compose':{
       const m=messages[Number(key)],b=find('senders',boxId);
       if(!m||!boxStatus(b)?.replyReady)return toast('Autoriza primero las respuestas.');
-      if(location.origin!=='https://alicemail.pages.dev')return toast('Abre el panel alicemail.pages.dev/admin para responder.');
+      if(b.provider==='Gmail'&&location.origin!=='https://alicemail.pages.dev')return toast('Abre el panel alicemail.pages.dev/admin para responder.');
+      if(b.provider==='Microsoft'&&location.origin!=='https://alicemail.alicelabs.space')return toast('Abre el panel alicemail.alicelabs.space para responder.');
       const to=(m.from.match(/<([^<>]+)>$/)?.[1]||m.from.trim()).toLowerCase();
       if(!validMail(to))return toast('Remitente no válido.');
       return showModal('Responder individualmente',note('Desde '+esc(b.email)+' · Para '+esc(to))+field('Mensaje','manualReplyBody','','textarea',true)+note('Sin destinatarios adicionales ni seguimiento de aperturas.'),'reply-send:'+key,'Confirmar envío');
@@ -648,7 +650,7 @@ async function privateAction(act,key){
       if(!m||!boxStatus(b)?.replyReady||!body)return toast('Escribe una respuesta.');
       const to=(m.from.match(/<([^<>]+)>$/)?.[1]||m.from.trim()).toLowerCase();
       if(!confirm('¿Enviar esta respuesta a '+to+' desde '+b.email+'?'))return;
-      await request('manual-reply',{...creds(b),id:m.id,to,body,confirm:true});closeModal();toast('Respuesta aceptada por Gmail.');return;
+      await request('manual-reply',{...creds(b),id:m.id,to,body,confirm:true});closeModal();toast('Respuesta aceptada por el proveedor.');return;
     }
     case 'flag':{
       const m=messages[key],read=m.unread;

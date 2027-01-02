@@ -204,3 +204,28 @@ test('Manual replies require authenticated primary Gmail, original inbox sender 
   assert.equal((await run('manual-reply',reply)).status,200);
   assert.equal((await run('manual-reply',reply)).status,429);assert.equal(sent,1);
 });
+
+test('Microsoft primary account replies to one inbox sender; other accounts and altered recipients denied',async t=>{
+  const {e}=fixture(t);e.OWNER='owner@gmail.com';e.MICROSOFT_ID='test';e.MICROSOFT_SECRET='fixture';
+  const email='owner@hotmail.com',params={provider:'Microsoft',email};
+  e.STORE.put('initial.json',JSON.stringify({products:[],senders:[{...params,id:'owner'},{provider:'Microsoft',email:'other@hotmail.com',id:'other'}]}));
+  const jwt=token({email:e.OWNER});
+  const run=(path,data={})=>worker.fetch(new Request(legacy+'/api/'+path,{method:'POST',headers:{Origin:legacy,'Cf-Access-Jwt-Assertion':jwt,'X-AliceMail':'1','Content-Type':'application/json'},body:JSON.stringify(data)}),e);
+  let sent=0;
+  t.mock.method(globalThis,'fetch',async(url,opt)=>{
+    if(url.endsWith('/certs'))return Response.json({keys:[{kid:'test',...publicKey.export({format:'jwk'})}]});
+    if(url.includes('login.microsoftonline.com'))return Response.json({access_token:'fixture-ms',refresh_token:'fixture-refresh',scope:'Mail.Read Mail.Send User.Read'});
+    if(url.includes('/me?$select'))return Response.json({mail:email});
+    if(url.includes('/messages/received?'))return Response.json({from:{emailAddress:{address:'customer@example.net'}},replyTo:[],conversationId:'thread-ms',isDraft:false,internetMessageHeaders:[]});
+    if(url.endsWith('/messages/received/reply')){sent++;assert.equal(JSON.parse(opt.body).comment,'Thanks.');return new Response(null,{status:202})}
+    throw Error('Unexpected network '+url);
+  });
+  assert.equal((await run('start',{provider:'Microsoft',email:'other@hotmail.com',reply:true})).status,403);
+  const auth=new URL((await (await run('start',{...params,reply:true})).json()).url);assert.match(auth.searchParams.get('scope'),/Mail.Send/);
+  assert.equal((await worker.fetch(new Request(legacy+'/api/callback?code=test&state='+auth.searchParams.get('state'),{headers:{'Cf-Access-Jwt-Assertion':jwt}}),e)).status,303);
+  const status=await(await run('status')).json();assert.equal(status.boxes[0].replyReady,true);assert.equal(status.boxes[1].replyReady,false);
+  const reply={...params,id:'received',to:'customer@example.net',body:'Thanks.',confirm:true};
+  assert.equal((await run('manual-reply',{...reply,to:'other@example.net'})).status,403);
+  assert.equal((await run('manual-reply',reply)).status,200);
+  assert.equal((await run('manual-reply',reply)).status,429);assert.equal(sent,1);
+});
