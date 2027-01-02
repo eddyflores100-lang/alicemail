@@ -229,3 +229,28 @@ test('Microsoft primary account replies to one inbox sender; other accounts and 
   assert.equal((await run('manual-reply',reply)).status,200);
   assert.equal((await run('manual-reply',reply)).status,429);assert.equal(sent,1);
 });
+
+test('Hostinger corporate replies require opt-in and exact inbound sender; duplicate and unrelated send denied',async t=>{
+  const {e}=fixture(t);const email='contacto@alicelabs.site',params={provider:'Hostinger',email},other='admin@alicelabs.site';
+  e.STORE.put('initial.json',JSON.stringify({products:[],senders:[{...params,id:'corp'},{provider:'Hostinger',email:other,id:'admin'}]}));
+  const key='link/Hostinger/'+Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(email))).toString('base64url');
+  e.STORE.put(key,await box(e,key,{access:'fixture-host'}));
+  const run=(path,data={})=>worker.fetch(new Request(legacy+'/api/'+path,{method:'POST',headers:{Origin:legacy,'Cf-Access-Jwt-Assertion':token(),'X-AliceMail':'1','Content-Type':'application/json'},body:JSON.stringify(data)}),e);
+  let sent=0;
+  t.mock.method(globalThis,'fetch',async(url,opt)=>{
+    if(url.endsWith('/certs'))return Response.json({keys:[{kid:'test',...publicKey.export({format:'jwk'})}]});
+    if(url.endsWith('/api/v1/me'))return Response.json({data:{mailboxes:[{address:email,resourceId:'corp-id'}]}});
+    if(url.endsWith('/messages/5'))return Response.json({data:{uid:5,path:'INBOX',subject:'Inquiry',messageId:'<id@example.net>',from:{address:'customer@example.net'}}});
+    if(url.endsWith('/messages/5/source'))return new Response('From: customer@example.net\r\nSubject: Inquiry\r\n\r\nHello');
+    if(url.endsWith('/corp-id/send')){sent++;const body=JSON.parse(opt.body);assert.deepEqual(body.to,['customer@example.net']);assert.deepEqual(body.inReplyTo,{uid:5,folder:'INBOX'});return new Response(null,{status:204})}
+    throw Error('Unexpected network '+url);
+  });
+  const reply={...params,id:'5',to:'customer@example.net',body:'Thanks.',confirm:true};
+  assert.equal((await run('manual-reply',reply)).status,403);
+  assert.equal((await run('manual-hostinger-enable',{provider:'Hostinger',email:other,confirm:true})).status,403);
+  assert.equal((await run('manual-hostinger-enable',{...params,confirm:true})).status,200);
+  const status=await(await run('status')).json();assert.equal(status.boxes[0].replyReady,true);assert.equal(status.boxes[1].replyReady,false);
+  assert.equal((await run('manual-reply',{...reply,to:'other@example.net'})).status,403);
+  assert.equal((await run('manual-reply',reply)).status,200);
+  assert.equal((await run('manual-reply',reply)).status,429);assert.equal(sent,1);
+});

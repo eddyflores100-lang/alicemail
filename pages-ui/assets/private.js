@@ -597,11 +597,12 @@ async function privateAction(act,key){
       return location.assign((await request('start',params)).url);
     }
     case 'reply-activate':{
-      if(!s||!boxStatus(s)?.replyEligible)return toast('Solo buzón principal.');
+      if(!s||!boxStatus(s)?.replyEligible)return toast('Solo buzones principales y corporativo.');
       if(boxStatus(s)?.replyReady)return toast('Permiso concedido. Responde desde Bandeja.');
       if(s.provider==='Gmail'&&location.origin!=='https://alicemail.pages.dev')return location.assign(privateOrigin+'/#senders');
-      if(s.provider==='Microsoft'&&location.origin!=='https://alicemail.alicelabs.space')return location.assign('https://alicemail.alicelabs.space/#senders');
+      if(s.provider!=='Gmail'&&location.origin!=='https://alicemail.alicelabs.space')return location.assign('https://alicemail.alicelabs.space/#senders');
       if(!confirm('¿Autorizar envío de respuestas individuales desde '+s.email+'? No activa campañas ni envíos automáticos.'))return;
+      if(s.provider==='Hostinger'){await request('manual-hostinger-enable',{...params,confirm:true});toast('Respuestas manuales habilitadas.');return render();}
       return location.assign((await request('start',{...params,reply:true})).url);
     }
     case 'unlink':if(p==='Gumroad')return showModal('Desvincular Gumroad',note('Elimina la credencial guardada. También puedes revocarla en Gumroad.'),'gumroad-unlink:Gumroad','Desvincular');return showModal('Desvincular',note('Se eliminará el acceso guardado de '+esc(s?.email||p)+' en AliceMail. También puedes revocarlo desde el proveedor.'),'disconnect:'+key,'Desvincular');
@@ -640,7 +641,7 @@ async function privateAction(act,key){
       const m=messages[Number(key)],b=find('senders',boxId);
       if(!m||!boxStatus(b)?.replyReady)return toast('Autoriza primero las respuestas.');
       if(b.provider==='Gmail'&&location.origin!=='https://alicemail.pages.dev')return toast('Abre el panel alicemail.pages.dev/admin para responder.');
-      if(b.provider==='Microsoft'&&location.origin!=='https://alicemail.alicelabs.space')return toast('Abre el panel alicemail.alicelabs.space para responder.');
+      if(b.provider!=='Gmail'&&location.origin!=='https://alicemail.alicelabs.space')return toast('Abre el panel alicemail.alicelabs.space para responder.');
       const to=(m.from.match(/<([^<>]+)>$/)?.[1]||m.from.trim()).toLowerCase();
       if(!validMail(to))return toast('Remitente no válido.');
       return showModal('Responder individualmente',note('Desde '+esc(b.email)+' · Para '+esc(to))+field('Mensaje','manualReplyBody','','textarea',true)+note('Sin destinatarios adicionales ni seguimiento de aperturas.'),'reply-send:'+key,'Confirmar envío');
