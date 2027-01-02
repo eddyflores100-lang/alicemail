@@ -82,11 +82,11 @@ function senders(){
     `<div id="services" class="tiles">${example?senderCards():note('Consultando conexiones…')}</div>`;
 }
 function senderCards(){
-  return data.senders.map((s,i)=>{
+  return data.senders.filter(s=>s.email!=='legal@alicelabs.site'||!data.senders.some(x=>x.email==='contacto@alicelabs.site')).map((s,i)=>{
     const b=boxStatus(s),ok=verified.has(s.email)&&b?.linked;
     return `<article class="card"><div class="panel-title"><span class="tile tone${i%4}">${icon('Mail')}</span>
       <span class="badge ${ok?'green':'amber'}">${example?'Ejemplo':ok?'Verificado':b?.linked?'Vinculado':b?.ready?'Por autorizar':'Falta configurar'}</span></div>
-      <h2>${esc(s.name)}</h2><p>${esc(s.email)}</p><small>${esc(boxName(s))}</small>
+      <h2>${esc(s.name)}</h2><p>${esc(s.email)}</p>${s.email==='contacto@alicelabs.site'&&data.senders.some(x=>x.email==='legal@alicelabs.site')?'<small>Alias: legal@alicelabs.site</small>':''}<small>${esc(boxName(s))}</small>
       <div class="actions">${b?.linked?btn('Probar','check:'+s.id,'small primary')+btn('Abrir','openbox:'+s.id,'small')+
       (s.provider!=='Hostinger'?btn('Desvincular','unlink:'+s.id,'small'):''):btn(b?.ready?'Autorizar':'Configurar','link:'+s.id,'small primary')}
       ${btn('DNS','dns:'+s.id,'small','ShieldCheck')}</div></article>`;
@@ -563,13 +563,28 @@ async function privateAction(act,key){
       closeModal();toast('Gumroad conectado: '+x.published+' productos publicados.');return render();
     }
     case 'gumroad-unlink':await request('gumroad-connect',{op:'disconnect'});closeModal();return render();
+    case 'hostinger-connect':{
+      const credential=val('hostingerCredential');if(!credential)return toast('Introduce el token oficial.');
+      await request('hostinger-connect',{...params,credential});closeModal();toast('Buzón comprobado.');return render();
+    }
+    case 'oauth-configure':{
+      await request('oauth-configure',{...params,clientId:val('mailClientId'),clientSecret:val('mailClientSecret')});
+      closeModal();toast('Aplicación guardada. Autoriza el buzón.');return render();
+    }
     case 'link':{
       const state=s?boxStatus(s):statusInfo.tools[p];
       if(p==='Gumroad'&&state?.method==='private-token'){
         return showModal('Conectar Gumroad', '<p>Genera una credencial <b>Read only</b> en las opciones avanzadas de Gumroad. No elijas Full access.</p>'+external('https://gumroad.com/settings/advanced','Abrir Gumroad')+
         '<p><label for="gumroadCredential">Credencial de solo lectura</label><input type="password" id="gumroadCredential" autocomplete="off" spellcheck="false"></p>'+note('Se comprueba el catálogo y se cifra la credencial en el servidor privado. No se enviarán correos ni se modificarán productos.'),'gumroad-connect:Gumroad','Conectar');
       }
-      if(!state?.ready||p==='Hostinger')return setup(p,state);
+      if(p==='Hostinger'){
+        return showModal('Conectar '+s.email,note('Usa un token oficial de Hostinger Email API que autorice este buzón. Se cifra y se comprueba sin enviar mensajes.')+external('https://hpanel.hostinger.com/','Abrir Hostinger')+'<label class="field">Token API<input id="hostingerCredential" type="password" autocomplete="off" spellcheck="false"></label>','hostinger-connect:'+s.id,'Comprobar y guardar');
+      }
+      if(!state?.ready&&['Gmail','Microsoft'].includes(p)){
+        const providerURL=p==='Gmail'?'https://console.cloud.google.com/apis/credentials':'https://entra.microsoft.com/';
+        return showModal('Configurar '+boxName(s),note('Registra una aplicación OAuth web en el proveedor con esta URL de retorno. Una vez guardada podrás autorizar cada buzón desde su cuenta.')+external(providerURL,p==='Gmail'?'Abrir Google Cloud':'Abrir Microsoft Entra')+'<p>URL de retorno:</p><pre>'+esc(statusInfo.callback)+'</pre><label class="field">Client ID<input id="mailClientId" autocomplete="off"></label><label class="field">Client Secret<input id="mailClientSecret" type="password" autocomplete="off"></label>','oauth-configure:'+s.id,'Guardar aplicación');
+      }
+      if(!state?.ready)return setup(p,state);
       await queue;
       if(dirty)return toast('Guarda los cambios antes de autorizar.');
       if(p==='GitHub'&&state.method==='device'){

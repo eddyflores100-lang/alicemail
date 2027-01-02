@@ -321,13 +321,28 @@ function importSave(){
   if(JSON.stringify(updated).length>5900000)return toast('La carga supera la capacidad del espacio.');
   Object.assign(own,updated);kindFilter='';finish('Audiencia actualizada.','audiences');
 }
+function studioPreview(html){
+  const source=html.replace(/<script[\s\S]*?<\/script>/gi,'').replace(/<meta\b[^>]*>/gi,'').replace(/<base\b[^>]*>/gi,'');
+  return '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'+source;
+}
 function studio(){
-  return head('Studio',btn('Nuevo diseño','new-design','primary','Plus'))+
-    `<div class="tiles">${[...data.designs].reverse().map((d,i)=>`<article class="card">
-      <div class="panel-title"><span class="tile tone${i%4}">${icon(d.kind==='email'?'Mail':'PanelsTopLeft')}</span>
-      <span class="badge blue">${d.kind==='email'?'Correo':'Página de destino'} · v${d.version}</span></div>
-      <h2>${esc(d.name)}</h2><p>Actualizado el ${dateText(d.updated,true)}</p>
-      ${btn('Editar diseño','edit-design:'+d.id,'small','SquarePen')}</article>`).join('')||empty('Paintbrush','Tu biblioteca está vacía',btn('Crear diseño','new-design'))}</div>`;
+  const rest=example?0:data.designs.filter(d=>!d.studioBackup&&studioProductFacts.some(p=>d.name.startsWith(p.match+' ·'))).length;
+  return head('Studio', (rest?btn('Rediseñar '+rest+' piezas','studio-upgrade','','Sparkles'):'')+btn('Nuevo diseño','new-design','primary','Plus'))+
+    `<div class="studio-gallery">${[...data.designs].reverse().map((d,i)=>`<article class="card studio-card"><div class="studio-thumbnail"><iframe loading="lazy" tabindex="-1" aria-hidden="true" sandbox title="Vista previa" srcdoc="${esc(studioPreview(d.html))}"></iframe></div><div class="panel-title"><span class="badge blue">${d.kind==='email'?'Correo':'Página de destino'} · v${d.version}</span></div><h2>${esc(d.name)}</h2><p>Actualizado el ${dateText(d.updated,true)}</p><div class="actions">${btn('Editar diseño','edit-design:'+d.id,'small primary','SquarePen')}${btn('Exportar','design-export:'+d.id,'small')}${d.studioBackup?btn('Restaurar','studio-restore:'+d.id,'small'):''}</div></article>`).join('')||empty('Paintbrush','Tu biblioteca está vacía',btn('Crear diseño','new-design'))}</div>`;
+}
+function upgradeStudio(){
+  let n=0;
+  for(const d of data.designs){
+    if(!data.campaigns.some(c=>c.status==='Borrador'&&(c.landingDesign===d.id||c.emailDesign===d.id||c.sequence?.some(m=>m.designId===d.id))))continue;
+    const html=upgradeEditorialDesign(d,studioProductFacts);if(!html)continue;
+    d.studioBackup=d.html;d.html=html;d.version++;d.updated=new Date().toISOString();d.studioRevision='editorial-20270102';n++;
+  }
+  if(!n)return toast('No hay piezas originales compatibles.');
+  save();render();toast(n+' piezas rediseñadas. Originales conservados.');
+}
+function exportDesign(key){
+  const d=find('designs',key);if(!d)return;
+  const a=document.createElement('a'),href=URL.createObjectURL(new Blob([d.html],{type:'text/html;charset=utf-8'}));a.href=href;a.download=d.name.replace(/[^a-zA-Z0-9._ -]/g,'-')+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(href),2000);
 }
 function newDesign(){
   showModal('Nuevo diseño',field('Nombre','designName')+
@@ -528,6 +543,9 @@ function action(raw){
     case 'import-save':return importSave();
     case 'add-sender':return addSender();
     case 'sender-save':return saveSender();
+    case 'studio-upgrade':return upgradeStudio();
+    case 'design-export':return exportDesign(key);
+    case 'studio-restore':{const d=find('designs',key);if(!d?.studioBackup)return;if(!confirm('¿Restaurar el diseño original?'))return;const old=d.html;d.html=d.studioBackup;d.studioBackup=old;d.updated=new Date().toISOString();d.version++;save();render();return}
     case 'new-design':return newDesign();
     case 'design-create':return createDesign();
     case 'design-save':return saveDesign();

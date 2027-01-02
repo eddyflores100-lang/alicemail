@@ -60,7 +60,10 @@ async function putEncrypted(e,key,value,etag){
 const stateKey='workspace-v1';
 async function workspace(e){
   const saved=await box(e,stateKey);
-  if(saved)return saved;
+  if(saved){
+    const w=saved.value;if(Array.isArray(w.senders)&&!w.senders.some(s=>s.email==='funtopclipss@gmail.com'))w.senders.push({id:'funtopclipss-gmail',email:'funtopclipss@gmail.com',name:'FunTopClips',provider:'Gmail'});
+    return saved;
+  }
   const seed=await e.STORE.get('initial.json');
   requireThat(seed,'Falta el catálogo inicial.',503);
   const base=await seed.json();
@@ -97,8 +100,8 @@ function validate(w,old){
   }
 }
 const configs={
- Gmail:['https://accounts.google.com/o/oauth2/v2/auth','https://oauth2.googleapis.com/token','https://www.googleapis.com/auth/gmail.modify'],
- Microsoft:['https://login.microsoftonline.com/common/oauth2/v2.0/authorize','https://login.microsoftonline.com/common/oauth2/v2.0/token','offline_access User.Read Mail.ReadWrite'],
+ Gmail:['https://accounts.google.com/o/oauth2/v2/auth','https://oauth2.googleapis.com/token','https://www.googleapis.com/auth/gmail.readonly'],
+ Microsoft:['https://login.microsoftonline.com/common/oauth2/v2.0/authorize','https://login.microsoftonline.com/common/oauth2/v2.0/token','offline_access User.Read Mail.Read'],
  GitHub:['https://github.com/login/oauth/authorize','https://github.com/login/oauth/access_token','read:user'],
  Canva:['https://www.canva.com/api/oauth/authorize','https://api.canva.com/rest/v1/oauth/token','design:meta:read']
 };
@@ -106,7 +109,14 @@ const providers=['Hostinger','Gmail','Microsoft'];
 const prefix=p=>p.toUpperCase();
 const callback=ORIGIN+'/api/callback';
 const ref=async(p,email)=>'link/'+p+'/'+await hash(email||'app');
-function configured(e,p){return !!(e[prefix(p)+'_ID']&&e[prefix(p)+'_SECRET'])}
+async function oauthClient(e,p){
+  const id=e[prefix(p)+'_ID'],secret=e[prefix(p)+'_SECRET'];
+  if(id&&secret)return {id,secret};
+  if(['Gmail','Microsoft'].includes(p))return (await box(e,'oauth-client/'+p))?.value||null;
+  return null;
+}
+async function configured(e,p){return !!await oauthClient(e,p)}
+async function hostToken(e,email){return e[await hostSecret(email)]||(await box(e,await ref('Hostinger',email)))?.value?.access}
 // GitHub's official device grant: only the owner can start or poll, no client secret.
 const githubDeviceKey='github-device-v1';
 const githubClientId='Ov23linBjfp7BDZ8Kylf'; // Public OAuth application identifier.
@@ -151,9 +161,10 @@ async function githubDevice(e,op){
   return {status:'linked',login:user.login};
 }
 async function start(e,p,email){
-  requireThat(Object.hasOwn(configs,p)&&configured(e,p),'Falta configurar el cliente OAuth de '+p,409);
+  requireThat(Object.hasOwn(configs,p)&&await configured(e,p),'Falta configurar el cliente OAuth de '+p,409);
   const verifier=random(),state=random(),[url,,scope]=configs[p];
-  const params=new URLSearchParams({state,client_id:e[prefix(p)+'_ID'],response_type:'code',redirect_uri:callback,scope,
+  const client=await oauthClient(e,p);
+  const params=new URLSearchParams({state,client_id:client.id,response_type:'code',redirect_uri:callback,scope,
     code_challenge_method:'S256',code_challenge:await hash(verifier)});
   if(email)params.set('login_hint',email);
   if(p==='Gmail'){params.set('access_type','offline');params.set('prompt','consent')}
@@ -161,7 +172,7 @@ async function start(e,p,email){
   return {url:url+'?'+params};
 }
 async function exchange(e,p,fields){
-  const client_id=e[prefix(p)+'_ID'],client_secret=e[prefix(p)+'_SECRET'];
+  const client=await oauthClient(e,p);requireThat(client,'Falta configurar OAuth.',409);const client_id=client.id,client_secret=client.secret;
   const headers={Accept:'application/json'};
   if(p==='Canva')headers.Authorization='Basic '+btoa(client_id+':'+client_secret);
   else Object.assign(fields,{client_id,client_secret});
@@ -231,7 +242,7 @@ async function mailbox(e,{provider:p,email,id,op,read}){
   if(op==='flag'||op==='message')requireThat(/^[A-Za-z0-9_+\/=-]{1,500}$/.test(id)&&!id.includes('..'));
   if(op==='flag')requireThat(typeof read==='boolean');
   const mid=encodeURIComponent(id);
-  const t=p==='Hostinger'?e[await hostSecret(email)]:await tokenFor(e,p,email);
+  const t=p==='Hostinger'?await hostToken(e,email):await tokenFor(e,p,email);
   requireThat(t,'Falta la clave individual del proveedor en Cloudflare.',409);
   const get=(url,opts)=>api(url,t,opts);
   const patch=body=>({method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -268,14 +279,14 @@ async function mailbox(e,{provider:p,email,id,op,read}){
 }
 async function services(e,w){
   const tools={};
-  for(const p of ['GitHub','Canva'])tools[p]={ready:configured(e,p),linked:!!await e.STORE.head(await ref(p,''))};
+  for(const p of ['GitHub','Canva'])tools[p]={ready:await configured(e,p),linked:!!await e.STORE.head(await ref(p,''))};
   tools.GitHub={...tools.GitHub,ready:true,method:'device'};
   tools.Cloudflare={ready:!!e.PAGES_TOKEN,linked:!!e.PAGES_TOKEN};
   tools.Gumroad={ready:true,linked:!!e.GUMROAD_TOKEN||!!await e.STORE.head(await ref('Gumroad','')),method:'private-token'};
   const boxes=[];
   for(const {provider:p,email} of w.senders){
     const secret=p==='Hostinger'?await hostSecret(email):null;
-    const ready=secret?!!e[secret]:configured(e,p);
+    const ready=secret?!!await hostToken(e,email):await configured(e,p);
     boxes.push({email,provider:p,secret,ready,linked:secret?ready:!!await e.STORE.head(await ref(p,email))});
   }
   return {tools,boxes,ai:!!e.AI,callback};
@@ -472,6 +483,8 @@ export async function route(req,e){
   if(path==='resources')return json({items:await resources(e,p)});
   const {value:w,etag}=await workspace(e);
   if(path==='load'){
+    if(!w.senders.some(s=>s.email==='funtopclipss@gmail.com'))w.senders.push({id:'funtopclipss-gmail',email:'funtopclipss@gmail.com',name:'FunTopClips',provider:'Gmail'});
+
     const catalog=await e.STORE.get('catalog-gumroad-v1.json');
     if(catalog){
       const rows=await catalog.json();
@@ -497,6 +510,24 @@ export async function route(req,e){
     return json({etag:next.etag});
   }
   if(path==='status')return json(await services(e,w));
+  if(path==='hostinger-connect'){
+    requireThat(p==='Hostinger'&&w.senders.some(s=>s.email===email&&s.provider===p),'Registra el buzón primero.');
+    const credential=clean(b.credential,4096);
+    requireThat(/^[!-~]{16,4096}$/.test(credential),'Token no válido.');
+    const result=await api(host+'/me',credential);
+    requireThat(result.data?.mailboxes?.some(m=>String(m.address).toLowerCase()===email),'El token no autoriza este buzón.',403);
+    await putEncrypted(e,await ref(p,email),{access:credential,checkedAt:new Date().toISOString()});
+    return json({ok:true});
+  }
+  if(path==='oauth-configure'){
+    requireThat(['Gmail','Microsoft'].includes(p)&&w.senders.some(s=>s.provider===p&&s.email===email),'Registra el buzón primero.');
+    requireThat(!await configured(e,p),'Ya existe una aplicación OAuth. No se ha sustituido.',409);
+    const id=clean(b.clientId,512),secret=clean(b.clientSecret,2048);
+    requireThat(/^[A-Za-z0-9_.-]{10,512}$/.test(id)&&/^[!-~]{8,2048}$/.test(secret),'Completa el identificador y secreto oficiales.');
+    await putEncrypted(e,'oauth-client/'+p,{id,secret});
+    return json({ok:true});
+  }
+
   if(providers.includes(p))requireThat(w.senders.some(s=>s.email===email&&s.provider===p),'Primero registra el buzón.');
   else requireThat(!email&&['GitHub','Canva'].includes(p));
   if(path==='dns')return json(await diagnostics(email,clean(b.selector)));
