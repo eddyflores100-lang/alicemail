@@ -271,14 +271,11 @@ function openHistory(kind){
   showModal(kind==='crm'?'Fichas comerciales históricas':'Correos históricos',selectField('Campaña','historyGroup',groups,'','Todas')+btn('Filtrar','history-filter')+'<div id="historyRows"></div>');
   return readHistory();
 }
-const toolDescriptions={GitHub:'Repositorios públicos y páginas de proyecto',Canva:'Diseños recientes y enlace a Canva',Cloudflare:'Sitios de Cloudflare Pages',Gumroad:'Catálogo publicado y compras acumuladas'};
+const toolDescriptions={GitHub:'Repositorios públicos',Cloudflare:'Sitios y proyectos Pages',Gumroad:'Productos y compras'};
 function toolCards(){
   return Object.entries(toolDescriptions).map(([p,desc],i)=>{
-    const item=statusInfo?.tools[p];
-    return `<article class="card"><div class="panel-title"><span class="tile tone${i}">${icon(['FileCode2','Paintbrush','Globe2','Tag'][i])}</span>
-    <span class="badge ${item?.linked?'green':'amber'}">${example?'Ejemplo':item?.linked?'Vinculado':item?.ready?'Por autorizar':'Falta configurar'}</span></div>
-    <h2>${p}</h2><p>${desc}</p><div class="actions">${item?.linked?btn('Consultar','resources:'+p,'small primary')+
-    (['Canva','GitHub','Gumroad'].includes(p)?btn('Desvincular','unlink:'+p,'small'):''):btn(item?.ready?'Autorizar':'Configurar','link:'+p,'small primary')}</div></article>`;
+    const item=statusInfo?.tools[p],status=example?'Ejemplo':item?.linked?'Vinculado':item?.ready?'Por autorizar':'Falta configurar';
+    return '<article class="employee-card provider-card"><div class="employee-head"><span class="provider-avatar tone'+i+'">'+icon({GitHub:'FileCode2',Cloudflare:'Globe2',Gumroad:'Tag'}[p],23)+'</span><div class="employee-name"><h2>'+esc(p)+'</h2><p>Conexión · '+esc(status)+'</p><small>'+esc(desc)+'</small></div><span class="employee-status '+(item?.linked?'ready':'waiting')+'" title="'+esc(status)+'"><i></i></span></div><div class="employee-footer">'+(item?.linked?btn('Consultar','resources:'+p,'small primary')+(['GitHub','Gumroad'].includes(p)?btn('Desvincular','unlink:'+p,'small'):''):btn(item?.ready?'Autorizar':'Configurar','link:'+p,'small primary'))+'</div></article>';
   }).join('');
 }
 function setup(p,b){
