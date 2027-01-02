@@ -1,0 +1,21 @@
+.desk-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:var(--gap)}
+.desk-tabs button{border-radius:22px}
+.desk-stack{display:grid;gap:var(--gap);min-width:0;grid-template-columns:minmax(0,1fr)}
+.desk-hero{background:linear-gradient(120deg,#073e42f5,#0a7870e8);color:white}
+.desk-hero h2,.desk-hero small{color:#f4fffc}
+.desk-hero .btn{color:#104d4c}
+.desk-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:20px 0;gap:12px}
+.desk-counts strong{display:block;font-size:clamp(22px,2vw,34px);line-height:1.25}
+.desk-counts small{display:block;margin-top:6px}
+.desk-team .panel-title small{font-weight:700;letter-spacing:1px}
+.desk-stack .product-row .more{display:inline-flex;max-width:100%;margin-right:5px}
+.desk-stack .product-row small{margin:6px 0}
+.desk-stack .product-row p{font-size:14px}
+.desk-stack .work :is(select,.fields,input){min-width:0;max-width:100%}
+.desk-wait{display:flex;gap:9px;align-items:center;padding:20px;background:var(--glass);border-radius:15px}
+.desk-approval{display:flex;gap:12px;font-size:14px;line-height:1.5;margin-top:10px}
+.desk-approval input{width:20px;height:20px;flex:none}
+.desk-stack .work .panel-title,.desk-hero .panel-title{gap:12px;flex-wrap:wrap}
+@media(max-width:720px){.desk-counts{grid-template-columns:1fr 1fr}.desk-stack .product-row{flex-wrap:wrap}.desk-stack .product-row>div{min-width:125px}.desk-tabs .btn{font-size:12px;padding:7px 10px;min-height:34px}}
+@media(min-width:901px) and (max-height:960px){.sidebar nav a{height:clamp(32px,3.85vh,38px)}}
+

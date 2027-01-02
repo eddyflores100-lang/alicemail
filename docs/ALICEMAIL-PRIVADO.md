@@ -1,5 +1,7 @@
 # AliceMail privado
 
+[Centro de outreach, monitor y campañas por MailerLite](OUTREACH.md)
+
 [Entrar al panel privado](https://alicemail.alicelabs.space/) · [Abrir la demo pública](https://alicemail.pages.dev/)
 
 La demo se reinicia al recargar. El panel privado requiere el correo autorizado en Cloudflare Access y el código que recibe esa cuenta. El código se introduce únicamente en la pantalla de Access. Los conectores de ChatGPT y AliceMail tienen autorizaciones independientes.
@@ -17,14 +19,14 @@ La demo se reinicia al recargar. El panel privado requiere el correo autorizado 
 
 Registra un cliente web de servidor por proveedor con esta URL de redirección exacta
 
-`https://alicemail.alicelabs.space/api/callback`
+`https://alicemail.alicelabs.space/api/callback` para Microsoft y `https://alicemail.pages.dev/api/callback` para Gmail.
 
 Abre Cloudflare → Workers & Pages → `alicemail-private-v1` → Settings → Variables and Secrets. Usa tipo Secret, guarda y despliega. También puedes utilizar `npx wrangler secret put NOMBRE --name alicemail-private-v1` en una terminal autenticada. Introduce el valor cuando lo solicite. Nunca lo guardes en el repositorio ni en el navegador de AliceMail. No compartas tokens por chat.
 
 | Proveedor | Secretos del Worker | Configuración |
 | --- | --- | --- |
-| [Google](https://console.cloud.google.com/apis/credentials) | `GMAIL_ID` y `GMAIL_SECRET` | Habilitar Gmail API, cliente web, consentimiento y usuarios de prueba si corresponde. Alcance `https://www.googleapis.com/auth/gmail.modify` |
-| [Microsoft](https://entra.microsoft.com/) | `MICROSOFT_ID` y `MICROSOFT_SECRET` | Registro de aplicación web para cuentas personales y organizativas. Microsoft Graph delegado con `User.Read`, `Mail.ReadWrite` y `offline_access`. Usar el valor del secreto |
+| [Google](https://console.cloud.google.com/apis/credentials) | `GMAIL_ID` y `GMAIL_SECRET` | Habilitar Gmail API, cliente web, consentimiento y usuarios de prueba si corresponde. Alcance `https://www.googleapis.com/auth/gmail.readonly` y, para responder, `gmail.send` |
+| [Microsoft](https://entra.microsoft.com/) | `MICROSOFT_ID` y `MICROSOFT_SECRET` | Registro de aplicación web para cuentas personales y organizativas. Microsoft Graph delegado con `User.Read`, `Mail.Read`, `offline_access` y, para responder, `Mail.Send`. Usar el valor del secreto |
 | [Hostinger Mail](https://mail.hostinger.com/) | Nombre individual `HOSTINGER_…` mostrado en Buzones → Configurar | Token de la API de correo para esa cuenta, con lectura y gestión del estado de mensajes. La contraseña del buzón y una clave general de hosting no son sustitutos |
 | [GitHub](https://github.com/settings/developers) | `GITHUB_ID` y `GITHUB_SECRET` | OAuth App con `read:user` para consultar repositorios públicos |
 | [Canva](https://www.canva.com/developers/) | `CANVA_ID` y `CANVA_SECRET` | Connect API con `design:meta:read` para abrir diseños recientes |
@@ -41,13 +43,13 @@ Al regresar a AliceMail, actualiza Conexiones o Buzones. Configurar la aplicaci�
 - Preparar lote crea una campaña por producto con plantillas en español. Para personalizar con IA usa Agentes IA o Rehacer. Define país, idioma, objetivo, público, lista y, si los tienes, resultados anteriores. Los informes privados miden actividad interna. No hay atribución automática de ingresos.
 - Workers AI analiza, redacta y revisa. Cada ejecución completa utiliza tres consultas sujetas a la cuota de la cuenta. La plantilla local no utiliza IA. El equipo debe revisar datos, idioma, afirmaciones comerciales, enlaces, bajas y permisos antes de utilizar los textos. Evita introducir información personal en las instrucciones.
 - Puedes elegir un buzón por mensaje, previsualizar y guardar como borrador. Los días 1, 4 y 8 son sugerencias. Al sustituir una secuencia, se puede recuperar el borrador anterior desde Secuencia. Los diseños quedan en Studio. Los botones apuntan a la URL del producto. La landing se guarda sin publicar.
-- No hay envío de campañas, programación ni rotación de buzones. El transporte de marketing requiere el proveedor aprobado y la revisión descrita en [el contrato de correo](EMAIL-PROVIDER-CONTRACT.md).
+- El envío requiere MailerLite, consentimiento por oferta y confirmación explícita por paso. No se rota entre cuentas para eludir límites. Consulta [Outreach](OUTREACH.md).
 
 ## Operación y límites
 
-La rama `cloudflare-rust-v2` publica `pages-ui` en Pages. La ruta `/api/*` en el dominio privado requiere Access. El servicio `PRIVATE` apunta al Worker `alicemail-private-v1`, desplegado aparte desde `workers/private/index.mjs`. No publicar el Worker en workers.dev. Mantener los enlaces `AI` y `STORE` (R2 privado), y los secretos de infraestructura `MASTER`, `OWNER`, `ACCESS_AUD`, `ISSUER` y `ACCOUNT`. Nunca sustituir MASTER sin migrar los datos cifrados.
+La rama `cloudflare-rust-v2` publica `pages-ui` en Pages. La ruta `/api/*` en el dominio privado requiere Access. El servicio `PRIVATE` apunta al Worker `alicemail-private-v1`, desplegado aparte desde `workers/private/entry.mjs`. No publicar el Worker en workers.dev. Mantener los enlaces `AI` y `STORE` (R2 privado), y los secretos de infraestructura `MASTER`, `OWNER`, `ACCESS_AUD`, `ISSUER` y `ACCOUNT`. Nunca sustituir MASTER sin migrar los datos cifrados.
 
-Espacio de propietario único. La primera lectura se inicia con `initial.json` del depósito privado. Los cambios posteriores se almacenan como una instantánea cifrada y se controlan por versión. Las credenciales de OAuth se cifran por separado. Los mensajes se consultan bajo demanda. El límite del cuerpo de una operación es de 6 millones de caracteres incluyendo la instantánea completa. No está preparado para bases de millones de contactos.
+Espacio de propietario único. La primera lectura se inicia con `initial.json` del depósito privado. Los cambios posteriores se almacenan como una instantánea cifrada y se controlan por versión. Las credenciales de OAuth se cifran por separado. El monitor de lectura se puede pausar desde Outreach. El límite del cuerpo de una operación es de 6 millones de caracteres incluyendo la instantánea completa. No está preparado para bases de millones de contactos.
 
 Antes de cerrar espera el aviso de guardado. Si falla la red, reintenta desde el aviso. Si otra pestaña modificó el espacio, conserva los cambios pendientes aparte y recarga antes de repetirlos. El ejemplo no migra las antiguas sesiones del navegador.
 

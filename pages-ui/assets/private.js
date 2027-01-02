@@ -57,6 +57,7 @@ function safeURL(s){
   try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password}catch{return false}
 }
 function afterRender(){
+  if(route==='outreach')loadOutreach();
   updateNavCounters();
   const results=$('#commercialResults');if(results&&!example)refreshCommercialResults(results);
   const dashboard=$('#operationalDashboard');if(dashboard&&!example)refreshOperationalDashboard(dashboard);
@@ -77,16 +78,16 @@ async function refreshStatus(node){
   }catch(e){if(node.isConnected)node.innerHTML=note(esc(e.message)+' '+btn('Actualizar','refresh'))}
 }
 function senders(){
-  return head('Buzones',btn('Bandeja','go:inbox','','Inbox')+btn('Añadir buzón','add-sender','primary','Plus'),
+  return head('Buzones',btn('Revisar todos','desk-inbox','','RefreshCw')+btn('Bandeja','go:inbox','','Inbox')+btn('Añadir buzón','add-sender','primary','Plus'),
     example?'Abre Mi espacio para registrar un buzón y consultar DNS.':'Autoriza cada cuenta una vez. Usa Probar para comprobar que el proveedor aún acepta la conexión.')+
     `<div id="services" class="tiles">${example?senderCards():note('Consultando conexiones…')}</div>`;
 }
 function senderCards(){
-  return data.senders.filter(s=>s.email!=='legal@alicelabs.site'||!data.senders.some(x=>x.email==='contacto@alicelabs.site')).map((s,i)=>{
+  return data.senders.map((s,i)=>{
     const b=boxStatus(s),ok=verified.has(s.email)&&b?.linked;
     return `<article class="card"><div class="panel-title"><span class="tile tone${i%4}">${icon('Mail')}</span>
       <span class="badge ${ok?'green':'amber'}">${example?'Ejemplo':ok?'Verificado':b?.linked?'Vinculado':b?.ready?'Por autorizar':'Falta configurar'}</span></div>
-      <h2>${esc(s.name)}</h2><p>${esc(s.email)}</p>${s.email==='contacto@alicelabs.site'&&data.senders.some(x=>x.email==='legal@alicelabs.site')?'<small>Alias: legal@alicelabs.site</small>':''}<small>${esc(boxName(s))}</small>
+      <h2>${esc(s.name)}</h2><p>${esc(s.email)}</p>${s.email==='contacto@alicelabs.site'&&data.senders.some(x=>x.email==='legal@alicelabs.site')?'<small>Revisa el alias en Hostinger</small>':''}<small>${esc(boxName(s))}</small>
       <div class="actions">${b?.linked?btn('Probar','check:'+s.id,'small primary')+btn('Abrir','openbox:'+s.id,'small')+
       (s.provider!=='Hostinger'?btn('Desvincular','unlink:'+s.id,'small'):'')+(b?.replyEligible?btn(b.replyReady?'Respuestas listas':'Autorizar respuestas','reply-activate:'+s.id,'small'):''):btn(b?.ready?'Autorizar':'Configurar','link:'+s.id,'small primary')}
       ${btn('DNS','dns:'+s.id,'small','ShieldCheck')}</div></article>`;
@@ -377,7 +378,7 @@ const steps=['Presentación','Caso de uso','Seguimiento'];
 const designText=d=>(d?.html||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,380);
 function agents(){
   const drafts=data.campaigns.filter(c=>c.example==null);
-  return head('Agentes IA',btn('Ver productos','go:catalog','','Tag'))+(isPrivate&&!example?'<section class="card"><h2>Mis agentes y conexiones</h2><div id="integrationRegistry" class="tiles">Consultando…</div></section>':'')+
+  return head('Agentes IA',btn('Centro de outreach','go:outreach','','Target')+btn('Ver productos','go:catalog','','Tag'))+(isPrivate&&!example?'<section class="card"><h2>Mis agentes y conexiones</h2><div id="integrationRegistry" class="tiles">Consultando…</div></section>':'')+
     `<div class="columns"><section class="card work"><div class="panel-title"><h2>Alice Orchestrator</h2><span class="badge blue">3 pasos</span></div>
     <p>Analiza la oferta, redacta tres correos y revisa la página de destino. Puedes hacer cambios antes de guardar.</p>
     <div class="fields">
@@ -414,7 +415,7 @@ async function generate(useAI){
   const brief=JSON.stringify({producto:product.name,marca:product.brand,beneficio:product.benefit,ventas:product.sales,descargasGratis:product.downloads,
     corte:data.asOf,pais:info.country,idioma:info.lang,objetivo:goal,publico:typeName(kind),elegibles:recipients(info).length,
     textoAnterior:old?[...(old.sequence||[{designId:old.emailDesign}]).map(m=>designText(find('designs',m.designId))),designText(find('designs',old.landingDesign))]:[],
-    mercado:$('#withSignals')?.checked?signals.slice(0,4).map(x=>[x.name,x.signal]):[]});
+    mercado:$('#withSignals')?.checked?signals.slice(0,4).map(x=>[x.source,String(x.name).replace(/[\w.+-]+@[\w.-]+\.[a-z]+/ig,'').slice(0,130),x.signal]):[]});
   let draft=template(product),analysis='Plantilla en español · sin IA. Revisa el contenido y adapta el caso de uso antes de guardar.',source='Plantilla';
   form.inert=true;
   try{

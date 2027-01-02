@@ -1,3 +1,4 @@
+import {desk,scheduledReview} from './outreach.mjs';
 import {inventory,transition,metadataCheck,normalizeCredential} from './integration-registry.mjs';
 // Private, service-bound API. No public workers.dev URL or scheduled sends.
 const ORIGIN='https://alicemail.alicelabs.space', GMAIL_ORIGIN='https://alicemail.pages.dev', enc=new TextEncoder(), dec=new TextDecoder();
@@ -61,7 +62,8 @@ const stateKey='workspace-v1';
 async function workspace(e){
   const saved=await box(e,stateKey);
   if(saved){
-    const w=saved.value;if(Array.isArray(w.senders)&&!w.senders.some(s=>s.email==='funtopclipss@gmail.com'))w.senders.push({id:'funtopclipss-gmail',email:'funtopclipss@gmail.com',name:'FunTopClips',provider:'Gmail'});
+    const seed=await e.STORE.get('initial.json');
+    if(seed)for(const s of (await seed.json()).senders||[])if(!saved.value.senders.some(x=>x.email===s.email))saved.value.senders.push(s);
     return saved;
   }
   const seed=await e.STORE.get('initial.json');
@@ -250,7 +252,7 @@ function gmailItem(x){
   const h=x.payload?.headers;
   return classify({id:x.id,subject:hdr(h,'Subject'),from:hdr(h,'From'),date:hdr(h,'Date'),reply:!!hdr(h,'In-Reply-To'),unread:x.labelIds?.includes('UNREAD'),body:clean(gmailBody(x.payload)||x.snippet,18000),auth:hdr(h,'Authentication-Results')});
 }
-async function mailbox(e,{provider:p,email,id,op,read}){
+async function mailbox(e,{provider:p,email,id,op,read,summary=false}){
   requireThat(providers.includes(p)&&emailOk(email)&&['list','message','flag','check'].includes(op));
   if(op==='flag'||op==='message')requireThat(/^[A-Za-z0-9_+\/=-]{1,500}$/.test(id)&&!id.includes('..'));
   if(op==='flag')requireThat(typeof read==='boolean');
@@ -277,16 +279,16 @@ async function mailbox(e,{provider:p,email,id,op,read}){
       const m=await get(url+'?$select=body,internetMessageHeaders',{headers:{Prefer:'outlook.body-content-type="text"'}});
       return {body:clean(m.body?.content,18000),auth:hdr(m.internetMessageHeaders,'Authentication-Results')};
     }
-    const results=await get(ms+'/mailFolders/inbox/messages?$top=15&$orderby=receivedDateTime%20desc&$select=id,subject,from,receivedDateTime,isRead,internetMessageHeaders');
-    return {items:results.value.map(m=>classify({id:m.id,subject:m.subject||'',from:m.from?.emailAddress?.address||'',date:m.receivedDateTime,unread:!m.isRead,reply:!!hdr(m.internetMessageHeaders,'In-Reply-To')}))};
+    const results=await get(ms+'/mailFolders/inbox/messages?$top=15&$orderby=receivedDateTime%20desc&$select=id,subject,from,receivedDateTime,isRead,internetMessageHeaders'+(summary?',bodyPreview':''));
+    return {items:results.value.map(m=>classify({id:m.id,subject:m.subject||'',from:m.from?.emailAddress?.address||'',date:m.receivedDateTime,body:summary?m.bodyPreview:undefined,unread:!m.isRead,reply:!!hdr(m.internetMessageHeaders,'In-Reply-To')}))};
   }
   const url=gmail+'/messages/';
   if(op==='flag'){await get(url+mid+'/modify',{...patch({[read?'removeLabelIds':'addLabelIds']:['UNREAD']}),method:'POST'});return {ok:true}}
   if(op==='message')return gmailItem(await get(url+mid+'?format=full'));
-  const ids=(await get(gmail+'/messages?labelIds=INBOX&maxResults=15')).messages||[];
+  const ids=(await get(gmail+'/messages?labelIds=INBOX&maxResults='+(summary?8:15))).messages||[];
   const items=[];
   for(let i=0;i<ids.length;i+=5){
-    items.push(...await Promise.all(ids.slice(i,i+5).map(async x=>gmailItem(await get(url+x.id+'?format=metadata')))));
+    items.push(...await Promise.all(ids.slice(i,i+5).map(async x=>gmailItem(await get(url+x.id+(summary?'?format=full&fields=id,labelIds,snippet,payload(headers)':'?format=metadata'))))));
   }
   return {items};
 }
@@ -393,7 +395,21 @@ async function resources(e,p){
   if(p==='Gumroad'){
     const t=e.GUMROAD_TOKEN||(await box(e,await ref('Gumroad','')))?.value?.access;
     requireThat(t,'Conecta primero Gumroad.');
-    return (await api('https://api.gumroad.com/v2/products',t)).products.filter(x=>x.published).map(x=>({name:x.name,url:x.short_url,sales:x.sales_count??null}));
+    const all=new Map(),pages=new Set(),base='https://api.gumroad.com/v2/products';
+    let url=base;
+    while(url){
+      requireThat(!pages.has(url)&&pages.size<40,'No se pudo confirmar todo el catálogo de Gumroad.',502);
+      pages.add(url);
+      const page=await api(url,t);
+      requireThat(page.success!==false&&Array.isArray(page.products),'Gumroad no confirmó la consulta.',502);
+      for(const x of page.products)if(x.published&&x.short_url)all.set(x.id||x.short_url,{name:x.name,url:x.short_url,sales:x.sales_count??null});
+      const next=page.next_page_key?base+'?page_key='+encodeURIComponent(page.next_page_key):page.next_page_url;
+      if(!next)break;
+      const cursor=new URL(next,base);
+      requireThat(cursor.origin==='https://api.gumroad.com'&&cursor.pathname==='/v2/products'&&!cursor.username&&!cursor.password,'Paginación no válida.',502);
+      cursor.searchParams.delete('access_token');url=cursor.href;
+    }
+    return [...all.values()];
   }
   requireThat(['Canva','GitHub'].includes(p));
   const t=await tokenFor(e,p,'');
@@ -575,8 +591,9 @@ export async function route(req,e){
   if(path==='agent')return json(await assistant(e,b));
   if(path==='resources')return json({items:await resources(e,p)});
   const {value:w,etag}=await workspace(e);
+  if(path==='outreach')return json(await desk(e,w,b,agentAPI));
   if(path==='load'){
-    if(!w.senders.some(s=>s.email==='funtopclipss@gmail.com'))w.senders.push({id:'funtopclipss-gmail',email:'funtopclipss@gmail.com',name:'FunTopClips',provider:'Gmail'});
+
 
     const catalog=await e.STORE.get('catalog-gumroad-v1.json');
     if(catalog){
@@ -634,7 +651,29 @@ export async function route(req,e){
   }
   throw new Problem(404,'Ruta no disponible.');
 }
-export default {async fetch(req,e){
+const agentAPI={hash,box,putEncrypted,requireThat,workspace,mailbox,eligible,resources,
+  linked:async(e,s)=>s.provider==='Hostinger'?!!await hostToken(e,s.email):!!await e.STORE.head(await ref(s.provider,s.email))};
+// An optional read-only market study can be started from the operator console.
+// Keep only public-source availability in Workflow logs.
+export async function studySources(e,term,city){
+  const {value:w}=await workspace(e);
+  const feed=await desk(e,w,{op:'radar',term,city},agentAPI);
+  const stats=await desk(e,w,{op:'products'},agentAPI);
+  return {sources:feed.sources,liveCatalog:stats.live,products:stats.count,ranked:stats.rank.length};
+}
+export const reviewMailboxSnapshot=(e,id)=>scheduledReview(e,agentAPI,id);
+export async function reviewTargets(e,key){
+  const config=await box(e,'outreach-monitor');
+  if(!config&&key==='owner-initial'){
+    requireThat(await putEncrypted(e,'outreach-monitor',{enabled:true,id:key},''),'Revisión ya inicializada.');
+  }else if(!config?.value.enabled||config.value.id!==key)return null;
+  const {value:w}=await workspace(e),ids=[];
+  for(const s of w.senders)if(await agentAPI.linked(e,s))ids.push(s.id);
+  return ids;
+}
+export default {
+
+async fetch(req,e){
   try{return await route(req,e)}
   catch(err){return err instanceof Problem?json({error:err.message},err.status):json({error:'No se pudo completar la operación. Revisa el servicio o vuelve a intentarlo.'},502)}
 }};

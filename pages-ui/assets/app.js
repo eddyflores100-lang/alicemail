@@ -2,7 +2,7 @@
 const $=(s,r=document)=>r.querySelector(s);
 const $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const routes = {
-  overview:['Resumen','LayoutDashboard',overview],campaigns:['Campañas','Send',campaigns],
+  overview:['Resumen','LayoutDashboard',overview],outreach:['Outreach','Target',outreach],campaigns:['Campañas','Send',campaigns],
   audiences:['Audiencias','Users',audiences],inbox:['Bandeja','Inbox',inbox],senders:['Buzones','Mail',senders],
   studio:['Studio','Paintbrush',studio],crm:['CRM y revisitas','ContactRound',crm],
   catalog:['Productos','Tag',catalog],agents:['Agentes IA','Sparkles',agents],tools:['Conexiones','Link',connections],reports:['Resultados','ChartNoAxesCombined',reports]
@@ -149,7 +149,7 @@ function workspace(){
   showModal('Espacio de trabajo',`<div class="choices">
     ${[['own','HardDrive','Mi espacio','Tus buzones, contactos y borradores privados.'],['sample','FlaskConical','Datos de ejemplo','Una simulación independiente con registros ficticios.']].map(([key,name,title,desc])=>
     `<button data-action="${key}" aria-pressed="${(key==='sample')===example}">${icon(name,23)}<span><b>${title}</b><small>${desc}</small></span>${(key==='sample')===example?icon('Check'):''}</button>`).join('')}
-    </div>${note('El ejemplo se reinicia al recargar. Mi espacio conserva los datos en Cloudflare. Los envíos están desactivados.') }${example?'':btn('Cerrar sesión','logout')}`);
+    </div>${note('El ejemplo se reinicia al recargar. Mi espacio conserva los datos en Cloudflare. Cada envío de campaña requiere aprobación.') }${example?'':btn('Cerrar sesión','logout')}`);
 }
 function appearance(){
   showModal('Apariencia',`<div class="choices looks">${Object.entries(themes).map(([key,[label]])=>
@@ -162,7 +162,7 @@ function help(){
   showModal('Ayuda de AliceMail',`<h3>Prepara una campaña</h3>
     <ol><li>Selecciona <b>Mi espacio</b> y carga un CSV en Audiencias.</li><li>Registra un remitente y crea un correo en Studio.</li><li>Combina los elementos en un borrador de Campañas.</li><li>Organiza las revisitas en el CRM.</li></ol>
     <p>Usa <kbd>Ctrl K</kbd> para buscar. En los gráficos, selecciona las series y recorre las fechas con las flechas del teclado.</p>
-    ${note('Mi espacio requiere identificación. La demo se reinicia al recargar. No se envían campañas.')}${btn('Elegir espacio','workspace','primary','ArrowRightLeft')}`);
+    ${note('Mi espacio requiere identificación. La demo se reinicia al recargar. Revisa y aprueba campañas en Outreach.')}${btn('Elegir espacio','workspace','primary','ArrowRightLeft')}`);
 }
 function searchRows(q) {
   const items=Object.entries(routes).map(([route,[title,name]])=>[title,'Sección',name,'go:'+route]);
@@ -198,7 +198,7 @@ function selectField(label,key,items,selected='',prompt='Seleccionar',wide=false
   return `<label class="field ${wide?'wide':''}">${label}<select id="${key}">${options(items,selected,prompt)}</select></label>`;
 }
 function localHint(){
-  return `<p class="local-hint">${icon('Info',15)} ${example?'Guardarás en el ejemplo. Para trabajar con tus registros, elige Mi espacio.':'Guardado privado en Cloudflare. Envíos desactivados.'}</p>`;
+  return `<p class="local-hint">${icon('Info',15)} ${example?'Guardarás en el ejemplo. Para trabajar con tus registros, elige Mi espacio.':'Guardado privado en Cloudflare. El envío se aprueba en Outreach.'}</p>`;
 }
 const val=s=>$('#'+s).value.trim();
 const find=(kind,key)=>data[kind].find(item=>item.id===key);
@@ -393,7 +393,7 @@ function campaigns(){
     ${c.example==null?`<p>${c.sequence?.length||1} correo(s) · ${recipients(c).length} elegibles · ${typeName(c.kind)}</p>`:''}
     <small>${esc(c.audience||'Sin audiencia')} · ${dateText(c.updated,true)}</small>
     <div class="actions">${btn(c.example!=null?'Ver resultados':'Editar borrador','edit-campaign:'+c.id,'small',c.example!=null?'ChartLine':'SquarePen')}
-    ${c.sequence?btn('Secuencia','sequence:'+c.id,'small'):''}${c.example==null?btn('Rehacer','redo:'+c.id,'small'):''}
+    ${c.example==null?btn('Revisar envío','desk-plan:'+c.id,'small','Send'):''}${c.sequence?btn('Secuencia','sequence:'+c.id,'small'):''}${c.example==null?btn('Rehacer','redo:'+c.id,'small'):''}
     ${iconBtn('Copy','Duplicar como borrador','duplicate:'+c.id)}</div></article>`).join('')||empty('Megaphone','Sin campañas en esta vista',btn('Crear borrador','new-campaign'))}</div>`;
 }
 function campaignDialog(c={},duplicate=false){
@@ -562,7 +562,7 @@ function action(raw){
     case 'opp-save':return saveOpportunity();
     case 'task':return toggleTask(key);
     case 'export':return exportReport();
-    default:return privateAction(act,key).catch(e=>toast(e.message));
+    default:return (act.startsWith('desk-')?outreachAction(act.slice(5),key):privateAction(act,key)).catch(e=>toast(e.message));
   }
   render();
   if(act==='filter'||act==='series'||act==='chart'){
