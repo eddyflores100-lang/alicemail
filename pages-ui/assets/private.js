@@ -1,5 +1,5 @@
 'use strict';
-const privateOrigin='https://alicemail.alicelabs.space', isPrivate=location.origin===privateOrigin;
+const privateOrigin='https://alicemail.pages.dev/admin', isPrivate=location.origin==='https://alicemail.alicelabs.space'||(location.origin==='https://alicemail.pages.dev'&&/^\/admin\/?$/.test(location.pathname));
 const kinds=[['personal','Personal'],['corporate','Corporativo']];
 const typeName=k=>kinds.find(a=>a[0]===k)?.[1]||'Sin clasificar';
 const validMail=s=>typeof s==='string'&&s.length<255&&/^[^\s@<>]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(s);
@@ -572,6 +572,7 @@ async function privateAction(act,key){
       closeModal();toast('Aplicación guardada. Autoriza el buzón.');return render();
     }
     case 'link':{
+      if(p==='Gmail'&&location.origin!=='https://alicemail.pages.dev')return location.assign(privateOrigin+'/#senders');
       const state=s?boxStatus(s):statusInfo.tools[p];
       if(p==='Gumroad'&&state?.method==='private-token'){
         return showModal('Conectar Gumroad', '<p>Genera una credencial <b>Read only</b> en las opciones avanzadas de Gumroad. No elijas Full access.</p>'+external('https://gumroad.com/settings/advanced','Abrir Gumroad')+
@@ -581,8 +582,8 @@ async function privateAction(act,key){
         return showModal('Conectar '+s.email,note('Usa un token oficial de Hostinger Email API que autorice este buzón. Se cifra y se comprueba sin enviar mensajes.')+external('https://hpanel.hostinger.com/','Abrir Hostinger')+'<label class="field">Token API<input id="hostingerCredential" type="password" autocomplete="off" spellcheck="false"></label>','hostinger-connect:'+s.id,'Comprobar y guardar');
       }
       if(!state?.ready&&['Gmail','Microsoft'].includes(p)){
-        const providerURL=p==='Gmail'?'https://console.cloud.google.com/apis/credentials':'https://entra.microsoft.com/';
-        return showModal('Configurar '+boxName(s),note('Registra una aplicación OAuth web en el proveedor con esta URL de retorno. Una vez guardada podrás autorizar cada buzón desde su cuenta.')+external(providerURL,p==='Gmail'?'Abrir Google Cloud':'Abrir Microsoft Entra')+'<p>URL de retorno:</p><pre>'+esc(statusInfo.callback)+'</pre><label class="field">Client ID<input id="mailClientId" autocomplete="off"></label><label class="field">Client Secret<input id="mailClientSecret" type="password" autocomplete="off"></label>','oauth-configure:'+s.id,'Guardar aplicación');
+        const providerURL=p==='Gmail'?'https://console.cloud.google.com/auth/clients?project=alicemail':'https://entra.microsoft.com/';
+        return showModal('Configurar '+boxName(s),note('Registra una aplicación OAuth web en el proveedor con esta URL de retorno. Una vez guardada podrás autorizar cada buzón desde su cuenta.')+external(providerURL,p==='Gmail'?'Abrir Google Cloud':'Abrir Microsoft Entra')+'<p>URL de retorno:</p><pre>'+esc(p==='Gmail'?statusInfo.gmailCallback:statusInfo.callback)+'</pre><label class="field">Client ID<input id="mailClientId" autocomplete="off"></label><label class="field">Client Secret<input id="mailClientSecret" type="password" autocomplete="off"></label>','oauth-configure:'+s.id,'Guardar aplicación');
       }
       if(!state?.ready)return setup(p,state);
       await queue;

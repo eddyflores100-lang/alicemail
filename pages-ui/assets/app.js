@@ -50,7 +50,7 @@ function eligible(c){
     &&d<=new Date().toISOString().slice(0,10)&&!c.suppressed&&!c.unsubscribed&&!c.hard_bounce&&!c.complaint;
 }
 function contactLists(){return [...new Set(data.contacts.map(c=>c.list||'General'))]}
-function icon(name,size=19){return `<svg class="ico" aria-hidden="true" width="${size}" height="${size}"><use href="assets/icons.svg#${name}"/></svg>`}
+function icon(name,size=19){return `<svg class="ico" aria-hidden="true" width="${size}" height="${size}"><use href="/assets/icons.svg#${name}"/></svg>`}
 function btn(label,act,cls='',name=''){return `<button type="button" class="btn ${cls}" data-action="${esc(act)}">${name?icon(name,17):''}${label}</button>`}
 function iconBtn(name,label,act,cls=''){return `<button type="button" class="icon-btn ${cls}" aria-label="${label}" title="${label}" data-action="${act}">${icon(name)}</button>`}
 function linkIcon(key,label){return `<a href="#${key}" class="icon-btn go" aria-label="${label}" title="${label}">${icon('ArrowUpRight',17)}</a>`}
@@ -101,7 +101,7 @@ function shell() {
     `<a href="#${key}" title="${title}" aria-label="${title}" ${route===key?'aria-current="page"':''}>
       ${icon(name)}<span>${title}</span>${navigationCounter(key)}</a>`).join('');
   $('#sidebar').innerHTML=`<div class="brand-line">
-    <a class="brand" href="#overview"><img src="assets/mark.svg" width="34" height="34" alt=""><span>AliceMail</span></a>
+    <a class="brand" href="#overview"><img src="/assets/mark.svg" width="34" height="34" alt=""><span>AliceMail</span></a>
     ${iconBtn(compact?'PanelLeftOpen':'PanelLeftClose',compact?'Expandir menú':'Contraer menú','collapse','collapse')}
     ${iconBtn('X','Cerrar menú','menu','close-nav')}
     </div>

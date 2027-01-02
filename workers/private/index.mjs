@@ -1,6 +1,6 @@
 import {inventory,transition,metadataCheck,normalizeCredential} from './integration-registry.mjs';
 // Private, service-bound API. No public workers.dev URL or scheduled sends.
-const ORIGIN='https://alicemail.alicelabs.space', enc=new TextEncoder(), dec=new TextDecoder();
+const ORIGIN='https://alicemail.alicelabs.space', GMAIL_ORIGIN='https://alicemail.pages.dev', enc=new TextEncoder(), dec=new TextDecoder();
 function base64(buffer){
   const view=new Uint8Array(buffer);
   let text='';
@@ -107,7 +107,8 @@ const configs={
 };
 const providers=['Hostinger','Gmail','Microsoft'];
 const prefix=p=>p.toUpperCase();
-const callback=ORIGIN+'/api/callback';
+const callback=ORIGIN+'/api/callback', gmailCallback=GMAIL_ORIGIN+'/api/callback';
+const callbackFor=p=>p==='Gmail'?gmailCallback:callback;
 const ref=async(p,email)=>'link/'+p+'/'+await hash(email||'app');
 async function oauthClient(e,p){
   const id=e[prefix(p)+'_ID'],secret=e[prefix(p)+'_SECRET'];
@@ -164,11 +165,11 @@ async function start(e,p,email){
   requireThat(Object.hasOwn(configs,p)&&await configured(e,p),'Falta configurar el cliente OAuth de '+p,409);
   const verifier=random(),state=random(),[url,,scope]=configs[p];
   const client=await oauthClient(e,p);
-  const params=new URLSearchParams({state,client_id:client.id,response_type:'code',redirect_uri:callback,scope,
+  const params=new URLSearchParams({state,client_id:client.id,response_type:'code',redirect_uri:callbackFor(p),scope,
     code_challenge_method:'S256',code_challenge:await hash(verifier)});
   if(email)params.set('login_hint',email);
   if(p==='Gmail'){params.set('access_type','offline');params.set('prompt','consent')}
-  await putEncrypted(e,'oauth/'+state,{p,email,verifier,expires:Date.now()+600000},'');
+  await putEncrypted(e,'oauth/'+state,{p,email,verifier,redirectUri:callbackFor(p),expires:Date.now()+600000},'');
   return {url:url+'?'+params};
 }
 async function exchange(e,p,fields){
@@ -191,13 +192,15 @@ async function complete(e,u){
   requireThat(/^[\w-]{43}$/.test(state));
   const key='oauth/'+state,tmp=await box(e,key);
   requireThat(tmp?.value?.expires>Date.now()&&code,'Autorización cancelada o caducada.');
+  const {p,email,verifier,redirectUri}=tmp.value;
+  const expected=callbackFor(p);
+  requireThat(u.origin+u.pathname===expected&&(p!=='Gmail'||redirectUri===expected),'Autorización de otro dominio. Inicia una nueva conexión.',403);
   requireThat(await putEncrypted(e,key,{expires:0},tmp.etag),'Solicitud ya procesada.',409);
-  const {p,email,verifier}=tmp.value;
-  const t=await exchange(e,p,{grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:callback});
+  const t=await exchange(e,p,{grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:expected});
   if(email)requireThat((await identity(p,t.access))?.toLowerCase()===email,'La cuenta autorizada no corresponde al correo registrado.',403);
   await putEncrypted(e,await ref(p,email),t);
   await e.STORE.delete(key);
-  return new Response(null,{status:303,headers:{Location:ORIGIN+(email?'#senders':'#tools'),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+  return new Response(null,{status:303,headers:{Location:(p==='Gmail'?GMAIL_ORIGIN+'/admin/':ORIGIN+'/')+(email?'#senders':'#tools'),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
 }
 async function tokenFor(e,p,email){
   const key=await ref(p,email),row=await box(e,key);
@@ -289,7 +292,7 @@ async function services(e,w){
     const ready=secret?!!await hostToken(e,email):await configured(e,p);
     boxes.push({email,provider:p,secret,ready,linked:secret?ready:!!await e.STORE.head(await ref(p,email))});
   }
-  return {tools,boxes,ai:!!e.AI,callback};
+  return {tools,boxes,ai:!!e.AI,callback,gmailCallback};
 }
 async function resources(e,p){
   if(p==='Cloudflare'){
@@ -345,10 +348,10 @@ async function assistant(e,b){
 
 export async function route(req,e){
   const u=new URL(req.url),path=u.pathname.slice(5);
-  requireThat(u.origin===ORIGIN&&u.pathname.startsWith('/api/'),'Acceso privado.',403);
+  requireThat([ORIGIN,GMAIL_ORIGIN].includes(u.origin)&&u.pathname.startsWith('/api/'),'Acceso privado.',403);
   requireThat(await authenticate(req,e),'Inicia sesión en AliceMail privado.',401);
   if(req.method==='GET'&&path==='callback')return complete(e,u);
-  requireThat(req.method==='POST'&&req.headers.get('Origin')===ORIGIN&&req.headers.get('X-AliceMail')==='1'&&req.headers.get('Content-Type')==='application/json','Origen no permitido.',403);
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===u.origin&&req.headers.get('X-AliceMail')==='1'&&req.headers.get('Content-Type')==='application/json','Origen no permitido.',403);
   const raw=await req.text();
   requireThat(raw.length<6000000,'El espacio supera el límite de esta versión.',413);
   const b=JSON.parse(raw),p=b.provider,email=clean(b.email).toLowerCase();
@@ -520,6 +523,7 @@ export async function route(req,e){
     return json({ok:true});
   }
   if(path==='oauth-configure'){
+    requireThat(p!=='Gmail'||u.origin===GMAIL_ORIGIN,'Configura Gmail desde alicemail.pages.dev/admin/.',403);
     requireThat(['Gmail','Microsoft'].includes(p)&&w.senders.some(s=>s.provider===p&&s.email===email),'Registra el buzón primero.');
     requireThat(!await configured(e,p),'Ya existe una aplicación OAuth. No se ha sustituido.',409);
     const id=clean(b.clientId,512),secret=clean(b.clientSecret,2048);
@@ -532,7 +536,7 @@ export async function route(req,e){
   else requireThat(!email&&['GitHub','Canva'].includes(p));
   if(path==='dns')return json(await diagnostics(email,clean(b.selector)));
   if(path==='mail')return json(await mailbox(e,{...b,email}));
-  if(path==='start')return json(await start(e,p,email));
+  if(path==='start'){requireThat(p!=='Gmail'||u.origin===GMAIL_ORIGIN,'Autoriza Gmail desde alicemail.pages.dev/admin/.',403);return json(await start(e,p,email));}
   if(path==='disconnect'&&p!=='Hostinger'){
     await e.STORE.delete(await ref(p,email));if(p==='GitHub')await e.STORE.delete(githubDeviceKey);return json({ok:true});
   }
