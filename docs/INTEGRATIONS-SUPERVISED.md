@@ -1,0 +1,5 @@
+# Gestor supervisado de integraciones
+
+En Conexiones del espacio privado se muestra el catálogo de proveedores. Solicitar, aprobar, rechazar y revocar son estados separados. El backend conserva el registro cifrado con control de concurrencia. No almacena claves en este registro ni acepta credenciales desde el navegador. Los cuatro adaptadores de comprobación de catálogo solo hacen GET a dominios fijos con credenciales del servidor, después de aprobación. Un catálogo accesible no prueba autenticación en endpoints públicos, generación, cuota ni precio; estos se mantienen sin confirmar. Los modelos locales requieren infraestructura y licencia. No hay creación autónoma de cuentas, lectura de códigos, generación masiva, rotación de claves, gastos ni envíos. Hotmart e Higgsfield aparecen como pendientes, no integrados. No se reutilizan credenciales de aplicaciones ajenas. Siguiente paso: implementar adaptadores oficiales de aprovisionamiento individual cuando exista API y acceso habilitado; revisar en entorno de prueba antes de desplegar.
+
+Pruebas: node --test scripts/alicemail-integration-registry.test.mjs

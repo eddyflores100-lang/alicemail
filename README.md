@@ -1,84 +1,87 @@
-# ALICE — Ecosistema autónomo de cold email
+# AliceMail 2.0
 
-> **A**utonomous **L**ead **I**ntelligence & **C**old-mail **E**ngine
-> Software 100% propio · single-tenant · sin dependencias de terceros
+**AliceMail** es una plataforma de gestión de audiencias con permiso documentado, diseño de mensajes, campañas revisadas y seguimiento CRM. La arquitectura objetivo usa Cloudflare y Rust; no depende de Docker ni de una VM.
 
-ALICE es un ecosistema vivo que **solo pide información y devuelve resultados**: le metes leads (CSV) y buzones, y sus agentes IA calientan los buzones, envían con cupo diario, leen cada respuesta, catalogan los leads en el CRM (**calientes / fríos / rechazados**), re-envían con **otro enfoque** o **otra promoción** cuando un lead abre, suprimen a los rechazados y te cuentan todo por **Telegram** — visible además desde el **dashboard público en GitHub Pages**.
+> **Estado de despliegue:** la interfaz pública es una demo de Pages. El backend Rust está en desarrollo y no está desplegado todavía. No se deben introducir datos reales de clientes ni credenciales en la demo.
 
-```
-                    ┌──────────────────────────────────────────┐
-                    │   ORACLE VM (alicelabs-free, ARM)        │
-                    │   ┌────────────────────────────────┐     │
-   CSV de leads ───▶│   │  ALICE (Docker)                │     │      📱 Telegram
-   Buzones      ───▶│   │  · Motor warmup + campañas     │     │◀────  estados y
-                    │   │  · Agente IA (clasifica/CRM)   │     │       respuestas
-                    │   │  · CRM: hot/cold/rejected      │     │
-                    │   │  · MCP server (14 herramientas)│     │
-                    │   └───────┬───────────▲────────────┘     │
-                    └───────────┼───────────┼──────────────────┘
-                     push estado│           │ poll comandos/CSV
-                                ▼           │            (solo HTTPS saliente,
-                    ┌──────────────────────────────────┐      cero puertos abiertos)
-                    │  GitHub  repo PRIVADO alice-data │
-                    │  state.json · commands/ ·        │
-                    │  imports/ · mailboxes.json       │
-                    └──────────────┬───────────────────┘
-                                   │
-                                   ▼
-                    ┌──────────────────────────────────┐
-                    │  GITHUB PAGES (dashboard)        │
-                    │  eddyflores100-lang.github.io/   │
-                    │  alicemail                       │
-                    │  Panel · CRM · Agentes · Consola │
-                    │  · Importar CSV · Buzones        │
-                    └──────────────────────────────────┘
-```
+## Arquitectura objetivo
 
-## ¿Páginas o VM? — Ambas, con roles distintos
+- **Frontend:** Cloudflare Pages (`pages-ui/`).
+- **API y coordinación:** Cloudflare Workers con Rust (`workers/api/`).
+- **Estado por workspace:** SQLite en Durable Objects.
+- **Archivos y diseños:** R2.
+- **Trabajo asíncrono:** Queues.
+- **Coordinación IA:** un único Alice Orchestrator asigna tareas a especialistas acotados.
+- **Proveedores de correo:** APIs y webhooks de proveedores compatibles; Workers no es un servidor SMTP/IMAP.
 
-| Capa | Dónde vive | Qué hace |
-|---|---|---|
-| **Cerebro** (agentes, motor, BD, MCP) | VM Oracle, Docker | Trabaja 24/7 sin abrir un solo puerto |
-| **Sistema nervioso** | Repo privado `alice-data` | Bus de mensajes: estado ↔ comandos ↔ CSV |
-| **Rostro** (dashboard público) | GitHub Pages | Ver todo y mandar órdenes desde cualquier navegador |
+## Alice Orchestrator
 
-## Puesta en marcha (5 minutos)
+Un solo coordinador recibe la tarea, decide qué especialista la ejecuta y registra el resultado. Los especialistas no se delegan trabajo entre ellos.
 
-**1. Cerebro en la VM** (una línea, dentro de `ssh alicelabs-free`):
+| Especialista | Responsabilidad |
+|---|---|
+| Analista de resultados | Calcula métricas a partir de eventos confirmados de entrega, respuestas y oportunidades ganadas. |
+| Analista de audiencia | Revisa calidad, duplicados, permisos y supresiones. |
+| Planificador | Organiza campañas y crea borradores revisables. |
+| Diseñador | Prepara contenido y previews de email/landing pages. |
+| Revisor de cumplimiento | Comprueba permisos, bajas, quejas, rebotes y políticas. |
+| Asistente CRM | Prepara tareas y revisitas basadas en actividad registrada. |
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/eddyflores100-lang/alicemail/main/deploy/install.sh | bash
-```
+El enrutamiento central, las reglas de elegibilidad, los controles de aprobación y el cálculo de métricas confirmadas están implementados en `workers/api/src/agents.rs`. Consulta [docs/AGENT_ARCHITECTURE.md](docs/AGENT_ARCHITECTURE.md) para separar lo implementado de lo que todavía falta desplegar.
 
-**2. Token de la VM** → crea un *fine-grained token* (Settings → Developer settings → Fine-grained tokens) con acceso **solo a `alice-data`** y permiso **Contents: Read and write**. Pégalo en `~/alicemail/.env`:
+## Seguridad y límites de operación
 
-```bash
-GH_SYNC_TOKEN=github_pat_xxxxx
-cd ~/alicemail && docker compose up -d
-```
+- Contactos sin evidencia de permiso no son elegibles.
+- Bajas, quejas, rebotes permanentes y supresiones bloquean nuevos envíos.
+- Las aperturas no son conversiones. El analista no calcula tasas sin entregas confirmadas.
+- Las modificaciones de audiencia, activaciones de campaña y mensajes salientes requieren aprobación humana.
+- El agente heredado guarda las respuestas generadas como borradores; no las envía automáticamente.
+- No se deben almacenar claves API en el navegador.
+- No se habilita envío real hasta contar con proveedor verificado, webhooks firmados, idempotencia, límites, autenticación y auditoría.
 
-**3. Telegram** → `@BotFather` → `/newbot` → token; manda un mensaje a tu bot y saca tu chat id con `@userinfobot`. Pégalo en el panel de la VM → **Ajustes → Notificaciones** → prueba.
+## Estado actual
 
-**4. Buzones** → en el dashboard web (o panel local): **📮 Buzones → mailboxes.json**. Gmail/Workspace con contraseña de aplicación. 10 buzones × 20/día = **200/día**.
+| Componente | Estado |
+|---|---|
+| UI Pages | Desplegada como demostración; guarda datos solo en la sesión del navegador. |
+| Coordinador Rust | Enrutamiento y contratos de asignación implementados con pruebas unitarias. |
+| Analista Rust | Cálculos de respuesta/conversión sobre métricas confirmadas y pruebas unitarias. |
+| Controles Rust | Elegibilidad de contactos y aprobación humana implementados con pruebas. |
+| Worker Cloudflare | Código fuente en el repo; aún no desplegado en la cuenta. |
+| API conectada a la UI | Pendiente. |
+| Base de datos de AliceMail | El esquema SQLite por Durable Object está en el código; falta desplegar y verificar el Worker. |
+| Integración de proveedores | Pendiente. |
+| Agentes especialistas conectados a herramientas persistentes | Pendiente. |
 
-**5. Alimentar** → **📥 Importar** → sube tu CSV. A partir de aquí, el ecosistema trabaja solo: dashboard + Telegram.
+## Demo
 
-## Cuotas y seguridad del envío
+- **Interfaz:** https://alicemail.pages.dev
+- **Código:** rama [cloudflare-rust-v2](https://github.com/eddyflores100-lang/alicemail/tree/cloudflare-rust-v2)
+- **Pull request:** [PR #1](https://github.com/eddyflores100-lang/alicemail/pull/1)
 
-- Warmup: arranque 3/día, +2/día, tope 25/buzón; con campaña activa baja a 5/día; rebote → penalización −25 % durante 48 h.
-- Campaña: tope global 200/día (editable), ventana humana 8:00–20:00, rotación ponderada de buzones.
-- Cada lead lleva timeline completo; rechazado = suprimido 90 días; apertura = re-envío con otro enfoque u otra promoción del catálogo.
-- Los emails en el estado publicado van enmascarados (`a***@dominio.com`).
+La demo no es el sistema de producción. No envía correos ni ofrece persistencia multiusuario.
 
 ## Desarrollo
 
 ```bash
-bun install        # dependencias
-bun run dev        # panel en http://localhost:3000
-bun run lint       # eslint
-bun run build      # build standalone (Docker/VM)
+bun install
+bun run lint
+bun run build
 ```
 
-Estructura: `src/lib/` (motor, agente, CRM, sync GitHub, MCP, notificaciones) · `src/app/` (API + UI) · `pages-ui/` (dashboard estático de Pages) · `deploy/` (instalador VM) · `docs/` (arquitectura y operación).
+Para el Worker Rust:
 
-Guía completa de la app: [README-alicemail.md](README-alicemail.md) · Arquitectura del ecosistema: [docs/ECOSISTEMA.md](docs/ECOSISTEMA.md)
+```bash
+cd workers/api
+cargo fmt --all -- --check
+cargo test
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+## Estructura
+
+- `pages-ui/`: frontend de Pages.
+- `workers/api/`: Worker Rust, Durable Object y reglas de agentes.
+- `cloudflare/migrations/`: esquema de referencia.
+- `src/app/` y `src/lib/`: aplicación Next.js heredada y sus módulos.
+- `docs/`: arquitectura y estado operativo.

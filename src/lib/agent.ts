@@ -71,9 +71,13 @@ export async function agentCycle(manual = false): Promise<AgentCycleResult> {
       if (r.temperature === 'HOT') {
         hot++
         await notify('hot', `🔥 Lead CALIENTE: ${msg.fromEmail}`, `${r.summary}\nIntención: ${r.intent}`)
-        if (s.agentAutonomy === 'AUTO' && r.reply) {
-          const sent = await sendAgentReply(msg, r.reply, s.agentAutonomy)
-          if (sent) autoReplies++
+        // Agent-generated replies are drafts only. Outbound delivery always requires
+        // an explicit human action from the inbox UI.
+        if (r.reply) {
+          await logEvent('ACTION', 'INFO', `Borrador preparado para ${msg.fromEmail}; requiere aprobación humana`, {
+            messageId: msg.id,
+            key: 'human-approval-required',
+          })
         }
       }
     } catch (err) {

@@ -1,0 +1,42 @@
+name: AliceMail UI checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "pages-ui/**"
+      - ".github/workflows/ui-checks.yml"
+  push:
+    branches: [cloudflare-rust-v2]
+    paths:
+      - "pages-ui/**"
+      - ".github/workflows/ui-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  static-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: JavaScript syntax
+        run: node --check pages-ui/assets/app.js
+      - name: Verify required app sections
+        run: |
+          grep -q 'id="pageContent"' pages-ui/index.html
+          grep -q 'function audiences()' pages-ui/assets/app.js
+          grep -q 'function studio()' pages-ui/assets/app.js
+          grep -q 'function campaigns()' pages-ui/assets/app.js
+          grep -q 'function crm()' pages-ui/assets/app.js
+          grep -q 'permission_evidence_missing\|Falta evidencia de permiso' pages-ui/assets/app.js
+          grep -q 'Alice Orchestrator' pages-ui/assets/app.js
+          grep -q 'Backend no desplegado' pages-ui/assets/app.js
+          ! grep -q 'Propuesta solamente\|maqueta funcional de flujo' pages-ui/assets/app.js
+      - name: Verify static security headers
+        run: |
+          grep -q 'Content-Security-Policy' pages-ui/_headers
+          grep -q 'X-Content-Type-Options: nosniff' pages-ui/_headers
