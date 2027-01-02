@@ -189,7 +189,7 @@ test('Manual replies require authenticated primary Gmail, original inbox sender 
     if(url.endsWith('/certs'))return Response.json({keys:[{kid:'test',...publicKey.export({format:'jwk'})}]});
     if(url.includes('oauth2.googleapis.com'))return Response.json({access_token:'test',refresh_token:'refresh',scope:'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send'});
     if(url.endsWith('/profile'))return Response.json({emailAddress:email});
-    if(url.includes('/messages/received?'))return Response.json({id:'received',threadId:'thread-1',labelIds:['INBOX'],payload:{headers:[{name:'From',value:'Customer <customer@example.net>'},{name:'Subject',value:'Question'},{name:'Message-ID',value:'<id@example.net>'}]}});
+    if(url.includes('/messages/received?')||url.includes('/messages/second?'))return Response.json({id:url.includes('/second?')?'second':'received',threadId:url.includes('/second?')?'thread-2':'thread-1',labelIds:['INBOX'],payload:{headers:[{name:'From',value:'Customer <customer@example.net>'},{name:'Subject',value:'Question'},{name:'Message-ID',value:'<id@example.net>'}]}});
     if(url.endsWith('/messages/send')){sent++;let msg=JSON.parse(opt.body);assert.equal(msg.threadId,'thread-1');assert.match(Buffer.from(msg.raw,'base64url').toString(),/To: customer@example.net/);return Response.json({id:'sent-1'})}
     throw Error('Unexpected network '+url);
   });
@@ -202,7 +202,7 @@ test('Manual replies require authenticated primary Gmail, original inbox sender 
   assert.equal((await run('manual-reply',{...reply,confirm:false})).status,400);
   assert.equal((await run('manual-reply',{...reply,to:'unrelated@example.net'})).status,403);
   assert.equal((await run('manual-reply',reply)).status,200);
-  assert.equal((await run('manual-reply',reply)).status,429);assert.equal(sent,1);
+  assert.equal((await run('manual-reply',reply)).status,429);assert.equal((await run('manual-reply',{...reply,id:'second'})).status,429);assert.equal(sent,1);
 });
 
 test('Microsoft primary account replies to one inbox sender; other accounts and altered recipients denied',async t=>{

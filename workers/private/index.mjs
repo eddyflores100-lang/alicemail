@@ -163,9 +163,13 @@ async function githubDevice(e,op){
 }
 const gmailSendScope="https://www.googleapis.com/auth/gmail.send",msSendScope="Mail.Send";
 const sendScope=p=>p==="Gmail"?gmailSendScope:msSendScope;
-const replyEligible=(e,p,email)=>p==="Gmail"?email===e.OWNER:p==="Hostinger"?email==="contacto@alicelabs.site":p==="Microsoft"&&e.OWNER?.endsWith("@gmail.com")&&email===e.OWNER.replace(/@gmail\.com$/,"@hotmail.com");
+const additionalReplyAccounts={"Gmail": ["TUbfowEdQpADq37QVa1h-556lDIn8UInkTOhS2yABh4", "ngULS8eDtB0stlKXdJ3xGKsjgubLWU939x_bdnGGWOA"], "Microsoft": ["arAxftuMdZNJvqpuyXOGDt-typDWCNr88qQ5LhkH_Hc"]};
+async function replyEligible(e,p,email){
+  const principal=p==="Gmail"?email===e.OWNER:p==="Hostinger"?email==="contacto@alicelabs.site":p==="Microsoft"&&e.OWNER?.endsWith("@gmail.com")&&email===e.OWNER.replace(/@gmail\.com$/,"@hotmail.com");
+  return principal||((additionalReplyAccounts[p]||[]).includes(await hash(email))&&!!await e.STORE.head(await ref(p,email)));
+}
 async function start(e,p,email,reply=false){
-  requireThat(!reply||(p!=="Hostinger"&&replyEligible(e,p,email)),"Respuesta manual disponible solo para el buzón principal.",403);
+  requireThat(!reply||(p!=="Hostinger"&&await replyEligible(e,p,email)),"Respuesta manual disponible solo para el buzón principal.",403);
   requireThat(Object.hasOwn(configs,p)&&await configured(e,p),'Falta configurar el cliente OAuth de '+p,409);
   const verifier=random(),state=random(),[url,,scope]=configs[p];
   const client=await oauthClient(e,p);
@@ -289,7 +293,7 @@ async function mailbox(e,{provider:p,email,id,op,read}){
 // Human-confirmed reply to one genuine inbox message, only from the administrator's Gmail.
 async function manualReply(e,w,email,b){
   const p=b.provider;
-  requireThat(replyEligible(e,p,email)&&w.senders.some(x=>x.email===email&&x.provider===p),"Respuesta disponible solo para el buzón principal.",403);
+  requireThat(await replyEligible(e,p,email)&&w.senders.some(x=>x.email===email&&x.provider===p),"Respuesta disponible solo para el buzón principal.",403);
   if(p==="Hostinger"){
     requireThat((await box(e,"manual-hostinger-enabled"))?.value?.enabled===true,"Autoriza las respuestas manuales.",403);
     requireThat(typeof b.body==="string"&&b.body.trim().length>0&&b.body.length<=8000&&b.confirm===true,"Confirma una respuesta individual.");
@@ -309,9 +313,9 @@ async function manualReply(e,w,email,b){
   requireThat(b.to===address.toLowerCase(),"El destinatario debe coincidir con el remitente original.",403);
   const day=new Date().toISOString().slice(0,10),limitKey="manual-replies/"+day;
   const state=await box(e,limitKey),entries=state?.value?.entries||[];
-  const fingerprint=await hash(m.threadId);
-  requireThat(entries.length<20&&!entries.some(x=>x.thread===fingerprint),"Límite de respuestas individuales o conversación ya respondida hoy.",429);
-  const pending={thread:fingerprint,at:new Date().toISOString(),state:"pending"};
+  const fingerprint=await hash(m.threadId),recipient=await hash(address.toLowerCase());
+  requireThat(entries.length<20&&!entries.some(x=>x.thread===fingerprint||x.recipient===recipient),"Límite de respuestas individuales o conversación ya respondida hoy.",429);
+  const pending={thread:fingerprint,recipient,at:new Date().toISOString(),state:"pending"};
   requireThat(await putEncrypted(e,limitKey,{entries:[...entries,pending]},state?.etag||""),"Otra respuesta está en curso.",409);
   const utf64=x=>btoa(String.fromCharCode(...enc.encode(x)));
   const msg=["From: "+email,"To: "+address,"Subject: =?UTF-8?B?"+utf64(/^re:/i.test(subject)?subject:"Re: "+subject)+"?=","In-Reply-To: "+mid,"References: "+mid,"MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8","Content-Transfer-Encoding: base64","",utf64(b.body.trim())].join("\r\n");
@@ -328,9 +332,9 @@ async function microsoftReply(e,token,email,b){
   const address=m.from?.emailAddress?.address?.toLowerCase()||"",h=m.internetMessageHeaders;
   requireThat(!m.isDraft&&emailOk(address)&&/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(address)&&address!==email&&!/mailer-daemon|no[-_.]?reply|postmaster/i.test(address)&&!hdr(h,"list-id")&&!hdr(h,"auto-submitted")&&(!m.replyTo?.length||(m.replyTo.length===1&&m.replyTo[0].emailAddress?.address?.toLowerCase()===address))&&b.to===address&&typeof m.conversationId==="string","El mensaje no admite respuesta manual.",403);
   const key="manual-replies/"+new Date().toISOString().slice(0,10),state=await box(e,key),entries=state?.value?.entries||[];
-  const thread=await hash("Microsoft:"+m.conversationId);
-  requireThat(entries.length<20&&!entries.some(x=>x.thread===thread),"Límite de respuestas individuales o conversación ya respondida hoy.",429);
-  requireThat(await putEncrypted(e,key,{entries:[...entries,{thread,at:new Date().toISOString(),state:"pending"}]},state?.etag||""),"Otra respuesta está en curso.",409);
+  const thread=await hash("Microsoft:"+m.conversationId),recipient=await hash(address);
+  requireThat(entries.length<20&&!entries.some(x=>x.thread===thread||x.recipient===recipient),"Límite de respuestas individuales o conversación ya respondida hoy.",429);
+  requireThat(await putEncrypted(e,key,{entries:[...entries,{thread,recipient,at:new Date().toISOString(),state:"pending"}]},state?.etag||""),"Otra respuesta está en curso.",409);
   const result=await fetch(url+"/reply",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({comment:b.body.trim()}),redirect:"error",signal:AbortSignal.timeout(12000)});
   requireThat(result.status===202,"Microsoft no confirmó la aceptación del mensaje.",502);
   const current=await box(e,key);
@@ -355,9 +359,9 @@ async function hostingerReply(e,email,b){
   const raw=headers.slice(0,boundary).replace(/\r?\n[ \t]+/g," "),reply=(raw.match(/^reply-to:\s*(.+)$/im)||[])[1];
   requireThat(!/^list-id:|^auto-submitted:|^precedence:\s*(bulk|list|junk)/im.test(raw)&&(!reply||reply.trim().toLowerCase()===address),"El mensaje no admite respuesta manual.",403);
   const key="manual-replies/"+new Date().toISOString().slice(0,10),state=await box(e,key),entries=state?.value?.entries||[];
-  const thread=await hash("Hostinger:"+(m.inReplyTo||m.messageId));
-  requireThat(entries.length<20&&!entries.some(x=>x.thread===thread),"Límite de respuestas individuales o conversación ya respondida hoy.",429);
-  requireThat(await putEncrypted(e,key,{entries:[...entries,{thread,at:new Date().toISOString(),state:"pending"}]},state?.etag||""),"Otra respuesta está en curso.",409);
+  const thread=await hash("Hostinger:"+(m.inReplyTo||m.messageId)),recipient=await hash(address);
+  requireThat(entries.length<20&&!entries.some(x=>x.thread===thread||x.recipient===recipient),"Límite de respuestas individuales o conversación ya respondida hoy.",429);
+  requireThat(await putEncrypted(e,key,{entries:[...entries,{thread,recipient,at:new Date().toISOString(),state:"pending"}]},state?.etag||""),"Otra respuesta está en curso.",409);
   await api(base+"/send",token,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({to:[address],subject:/^re:/i.test(m.subject||"")?m.subject:"Re: "+(m.subject||""),text:b.body.trim(),inReplyTo:{uid,folder:"INBOX"}})});
   const current=await box(e,key);
   if(current)await putEncrypted(e,key,{entries:current.value.entries.map(x=>x.thread===thread?{...x,state:"accepted"}:x)},current.etag);
@@ -374,7 +378,7 @@ async function services(e,w){
   for(const {provider:p,email} of w.senders){
     const secret=p==='Hostinger'?await hostSecret(email):null;
     const ready=secret?!!await hostToken(e,email):await configured(e,p);
-    const canReply=replyEligible(e,p,email);
+    const canReply=await replyEligible(e,p,email);
     const replyReady=canReply&&(p==="Hostinger"?ready&&(await box(e,"manual-hostinger-enabled"))?.value?.enabled===true:!!(await box(e,await ref(p,email)))?.value?.scope?.split(" ").includes(sendScope(p)));
     boxes.push({email,provider:p,secret,ready,replyEligible:canReply,replyReady,linked:secret?ready:!!await e.STORE.head(await ref(p,email))});
   }
@@ -622,7 +626,7 @@ export async function route(req,e){
   else requireThat(!email&&['GitHub','Canva'].includes(p));
   if(path==='dns')return json(await diagnostics(email,clean(b.selector)));
   if(path==='mail')return json(await mailbox(e,{...b,email}));
-  if(path==='manual-hostinger-enable'){requireThat(p==='Hostinger'&&replyEligible(e,p,email)&&u.origin===ORIGIN&&b.confirm===true,'Autoriza solo el buzón corporativo.',403);const check=await mailbox(e,{provider:p,email,op:'check'});requireThat(check.ok,'La conexión no está verificada.',403);await putEncrypted(e,'manual-hostinger-enabled',{enabled:true});return json({ok:true});}
+  if(path==='manual-hostinger-enable'){requireThat(p==='Hostinger'&&await replyEligible(e,p,email)&&u.origin===ORIGIN&&b.confirm===true,'Autoriza solo el buzón corporativo.',403);const check=await mailbox(e,{provider:p,email,op:'check'});requireThat(check.ok,'La conexión no está verificada.',403);await putEncrypted(e,'manual-hostinger-enabled',{enabled:true});return json({ok:true});}
   if(path==='manual-reply'){requireThat(u.origin+'/api/callback'===callbackFor(p),'Usa el panel correspondiente al proveedor.',403);return json(await manualReply(e,w,email,b));}
   if(path==='start'){requireThat(p!=='Gmail'||u.origin===GMAIL_ORIGIN,'Autoriza Gmail desde alicemail.pages.dev/admin/.',403);return json(await start(e,p,email,b.reply===true));}
   if(path==='disconnect'&&p!=='Hostinger'){
