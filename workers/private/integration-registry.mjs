@@ -106,7 +106,7 @@ const CATALOG = Object.freeze([
     "docs": "https://developers.hotmart.com/docs/en/start/app-auth",
     "cost": "Credenciales de aplicación; conexión pendiente"
   }
-].map(Object.freeze));
+].filter(p=>!['cerebras','qwenimage','zimage'].includes(p.id)).map(Object.freeze));
 const KEY = [{id:'key',label:'Clave API'}];
 const CONFIG = {
   gemini:{fields:KEY},groq:{fields:KEY},openrouter:{fields:KEY},cerebras:{fields:KEY},
