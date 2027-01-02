@@ -1,10 +1,11 @@
 import {WorkflowEntrypoint} from 'cloudflare:workers';
-import api,{reviewMailboxSnapshot,reviewTargets,studySources} from './index.mjs';
+import api,{reviewMailboxSnapshot,reviewTargets,studySources,studyDraft} from './index.mjs';
 
 // One provider per step. Only opaque sender IDs and check results enter Workflow state.
 // The timer is not capable of approving or dispatching campaigns.
 export class MailboxReview extends WorkflowEntrypoint {
   async run(event,step){
+    if(event.payload?.op==='proposal')return step.do('Editorial review',{retries:{limit:0,delay:'1 minute'}},()=>studyDraft(this.env,event.payload));
     if(event.payload?.op==='market')return step.do('Public market study',()=>studySources(this.env,event.payload.term,event.payload.city));
     const key=event.payload?.key;
     if(!key)return {active:false};

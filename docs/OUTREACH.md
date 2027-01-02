@@ -11,6 +11,10 @@
 - **Prospección**. Investiga noticias, publicaciones, proyectos públicos, empresas e indicadores regionales. Admite extraer buzones de función de páginas que permitan reutilización pegando su texto o HTML. Conservar un resultado crea un contacto corporativo pendiente con la URL original. No se presupone permiso por figurar en un directorio.
 - **Control de audiencia**. Excluye contactos sin consentimiento documentado, bajas, quejas, rebotes definitivos, respuestas detectadas y estados de exclusión en el CRM. Se mantiene la distinción entre personas y empresas.
 
+## De una búsqueda a una propuesta
+
+En Prospección elige el tema y una de las ciudades disponibles. Mercado → Evaluar catálogo recupera los productos y ordena los resultados. Selecciona el idioma y pulsa Proponer campaña del catálogo para que los agentes trabajen sobre la primera oferta disponible. Redactar con IA también permite escoger un producto concreto. La propuesta se guarda por separado de las campañas aprobadas. Ábrela, revisa cada correo y elige sus remitentes antes de guardar como borrador. La generación usa la cuota de Workers AI.
+
 ## Preparar el primer envío
 
 1. En Buzones, verifica la dirección y completa los permisos del proveedor. En Outreach → Seguimiento, revisa la lectura de cada cuenta.

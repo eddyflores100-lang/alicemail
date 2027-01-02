@@ -1,6 +1,6 @@
 'use strict';
 const deskTabs=[['home','Equipo','LayoutDashboard'],['inbox','Seguimiento','MailOpen'],['launch','Envíos','Send'],['research','Prospección','Globe2'],['market','Mercado','ChartLine']];
-let deskTab='home',deskCampaign='',deskStep=0,deskPreview=null,deskSnapshot=null,deskFeed=null,deskRank=null,deskQuery='',deskCity='quito',deskBusy=false;
+let deskTab='home',deskCampaign='',deskStep=0,deskPreview=null,deskSnapshot=null,deskFeed=null,deskRank=null,deskEditorial=null,deskQuery='',deskCity='quito',deskBusy=false;
 const deskInfo={boxes:[],items:[],followups:[],history:[],blocked:0};
 const cityOptions=[['quito','Quito'],['guayaquil','Guayaquil'],['bogota','Bogotá'],['lima','Lima'],['miami','Miami'],['houston','Houston'],['mexico','Ciudad de México'],['madrid','Madrid'],['saopaulo','São Paulo']];
 const deskDate=v=>v?new Date(v).toLocaleString('es-EC',{timeZone:'America/Guayaquil',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Sin revisión';
@@ -31,6 +31,10 @@ async function loadOutreach(op='status'){
       if(!result)result=await deskCall('status');
       if(!node.isConnected)return;
       deskSnapshot=result;
+      if(deskTab==='market'){
+        deskEditorial=(await deskCall('proposal')).item;
+        if(!node.isConnected)return;
+      }
       if(deskTab==='research'&&!deskFeed){
         deskFeed=(await deskCall('last-radar')).feed;
         if(!node.isConnected)return;
@@ -119,11 +123,14 @@ function deskResearch(){
     ${x.company?btn('Guardar prospecto','desk-prospect:'+i,'small'):''}</div>`).join('')||empty('Search','Prueba otro término')}</section>`:''}`;
 }
 function deskMarket(){
-  const r=deskRank;
+  const r=deskRank,a=deskEditorial;
   return `<section class="card work"><div class="panel-title"><h2>Productos con oportunidad</h2>${btn('Evaluar catálogo','desk-products','primary','ChartLine')}</div>
+    ${a?`<div class="product-row"><span class="tile tone1">${icon('Sparkles')}</span><div><b>${esc(a.name)} · Propuesta de IA</b><small>${esc(a.topic)} · ${esc(a.where)} · ${esc(a.language)} · ${esc(deskDate(a.at))}</small>
+    <p>${esc(a.draft.emails[0].subject)}</p><small>Tres correos y una página · ${a.reviewed?'Segunda revisión realizada':'Pendiente de revisión'}</small></div>${btn('Abrir propuesta','desk-editorial','primary')}</div>`:''}
     <p>La selección combina coincidencias de tema y señales públicas con actividad del catálogo. Las compras acumuladas pueden incluir productos gratuitos. El orden no predice conversiones.</p>
     <div id="deskProgress"></div>
     ${r?note((r.live?'Gumroad consultado · '+r.count+' productos publicados.':'Gumroad no respondió. Se usó el catálogo guardado.')+' '+(r.asOf?'Ventas de 30 días al '+dateText(r.asOf,true)+'. ':'')+(r.feed?'Investigación de «'+esc(r.feed.term)+'».':'Investiga un tema en Prospección para incorporar señales.')):btn('Buscar señales primero','desk-tab:research','','Search')}
+    ${r?.feed?.items?.length?`<div class="toolbar">${selectField('Idioma','deskLanguage',['Español','Inglés','Portugués'],'Español','')}${btn('Proponer campaña del catálogo','desk-produce','primary','Sparkles')}</div><small>Workers AI selecciona la primera oferta disponible del ranking. Sustituye la propuesta pendiente. Los borradores guardados se conservan.</small>`:''}
     ${(r?.rank||[]).map((x,i)=>`<div class="product-row"><span class="tile tone${i%4}">${i+1}</span><div>${external(x.url,x.name)}
     <small>Ventas del corte · ${esc(x.sales??'—')} / Compras acumuladas · ${esc(x.orders??'—')} / Señales · ${x.signals}</small><p>${esc(x.angle)}</p>
     ${x.refs.map(a=>external(a.url,a.source)).join(' ')}</div>${btn('Redactar con IA','desk-recommend:'+i,'small','Sparkles')}</div>`).join('')}</section>`;
@@ -156,6 +163,25 @@ async function outreachAction(act,key){
   if(act==='monitor'){await deskCall('monitor',{enabled:!deskSnapshot.monitor});return loadOutreach()}
   if(act==='reload')return loadOutreach();
   if(act==='scan'){deskTab='inbox';$$('.desk-tabs button').forEach(b=>b.classList.toggle('primary',b.dataset.action==='desk-tab:inbox'));return loadOutreach('scan')}
+  if(act==='produce'){
+    const node=$('#deskProgress'),language=val('deskLanguage');
+    deskBusy=true;node.innerHTML=deskWait('Evaluando el catálogo, escribiendo y revisando…');
+    try{
+      deskEditorial=(await deskCall('produce',{language})).item;
+      if(node.isConnected)drawDesk();
+    }finally{deskBusy=false;if(node.isConnected)node.textContent=''}
+    return;
+  }
+  if(act==='editorial'){
+    const a=deskEditorial;
+    selectedProduct=data.products.findIndex(x=>x.url===a.productUrl);
+    if(selectedProduct<0)return toast('El producto ya no está en el catálogo.');
+    targetId='';go('agents');
+    $('#agentCountry').value=a.where;$('#agentLang').value=a.language;$('#agentGoal').value=a.goal;
+    proposal={product:data.products[selectedProduct],kind:'corporate',audience:'',goal:a.goal,country:a.where,lang:a.language,draft:a.draft,analysis:a.analysis,source:a.reviewed?'IA · revisado':'IA · sin revisión'};
+    $('#proposal').innerHTML=proposalHTML();
+    return;
+  }
   if(act==='research'||act==='products'){
     const p=$('#deskProgress');
     deskBusy=true;

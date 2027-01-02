@@ -99,3 +99,32 @@ test('Radar tolerates partial failures, extracts only public organization role a
   assert.equal(result.items[1].email,'');assert.equal(result.items[0].email,'sales@example.org');
   assert(result.sources.some(s=>!s.ok));
 });
+
+test('Cannot transfer prior draft approval to a new sender, campaign subject or recipient',async t=>{
+  const {run,confirm,w,calls}=setup(t),approval=await confirm();
+  w.campaigns[0].sequence[0].subject='New content';
+  await assert.rejects(run('dispatch',approval),/Repite/);
+  assert(!calls.includes('campaigns'));
+});
+test('CRM opt out stops a contact even when imported permission is still granted',async t=>{
+  const {run,files,calls}=setup(t);
+  files.set('commercial-history-crm-v2.json',JSON.stringify([{email:contact.email,status:'No contactar'}]));
+  await assert.rejects(run('preview'),/destinatarios/);
+  assert.equal(calls.length,0);
+});
+test('A previous sender must be readable before a second sender can continue a sequence',async t=>{
+  const {w,files,run,confirm,calls}=setup(t);
+  const b={...s,id:'b',email:'second@example.net'};
+  w.senders.push(b);w.campaigns[0].sequence[1].sender=b.email;
+  files.set('outreach-journal-v1',{etag:'1',value:[{campaign:'a',status:'sent',step:0,recipients:[contact.email],sentAt:'2025-01-02',sender:s.email}]});
+  const p=await run('preview',{step:1});assert.equal(p.sender,b.email);
+  w.senders.shift();
+  await assert.rejects(run('dispatch',{step:1,confirm:true,purpose:true,ticket:p.ticket,expires:p.expires}),/buzón del paso anterior/);
+  assert(!calls.includes('campaigns'));
+});
+test('Monitoring can be paused without revoking a mailbox or sending a message',async t=>{
+  const {run,e,calls}=setup(t);e.MONITOR={create:async()=>true};
+  assert.equal((await run('monitor',{enabled:true})).enabled,true);
+  assert.equal((await run('status')).monitor,true);
+  await run('monitor',{enabled:false});assert.equal((await run('status')).monitor,false);assert(!calls.length);
+});

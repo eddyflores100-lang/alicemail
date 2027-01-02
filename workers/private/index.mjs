@@ -591,6 +591,11 @@ export async function route(req,e){
   if(path==='agent')return json(await assistant(e,b));
   if(path==='resources')return json({items:await resources(e,p)});
   const {value:w,etag}=await workspace(e);
+  if(path==='outreach'&&b.op==='produce'){
+    const ranked=await desk(e,w,{op:'products'},agentAPI);
+    return json(await editorialProposal(e,w,ranked,b.language));
+  }
+  if(path==='outreach'&&b.op==='proposal')return json({item:(await box(e,'outreach-proposal-v1'))?.value||null});
   if(path==='outreach')return json(await desk(e,w,b,agentAPI));
   if(path==='load'){
 
@@ -655,6 +660,32 @@ const agentAPI={hash,box,putEncrypted,requireThat,workspace,mailbox,eligible,res
   linked:async(e,s)=>s.provider==='Hostinger'?!!await hostToken(e,s.email):!!await e.STORE.head(await ref(s.provider,s.email))};
 // An optional read-only market study can be started from the operator console.
 // Keep only public-source availability in Workflow logs.
+async function editorialProposal(e,w,ranked,language='Español',selectedURL='',facts=''){
+  requireThat(['Español','Inglés','Portugués'].includes(language),'Idioma inválido.');
+  const feed=ranked.feed;
+  const product=selectedURL?w.products.find(x=>x.url===selectedURL):ranked.rank.map(x=>w.products.find(p=>p.url===x.url)).find(Boolean);
+  requireThat(product&&feed?.term&&feed.items?.length,'Primero investiga un tema con resultados en Prospección.');
+  const best=ranked.rank.find(x=>x.url===product.url);
+  const topic=feed.term,where=feed.city,goal='Obtener respuestas por correo y visitas cualificadas. '+(best?.angle||'Presentar el beneficio verificable en su contexto.');
+  const publicSignals=(best?.refs?.length?best.refs:feed.items).slice(0,4).map(x=>[x.source,clean(x.name,120),clean(x.signal,80)]);
+  const brief=JSON.stringify({product:clean(product.name),brand:clean(product.brand),facts:clean(facts||product.benefit,580),topic,where,goal,language,publicSignals,
+    audience:'Corporate',instructions:'Describe only verified features. Do not imply that trends measure purchases. Ask for replies by email. No calls.'}).replace(/[\w.+-]+@[\w.-]+\.\w+/g,'');
+  const a=await assistant(e,{step:'analyze',brief});
+  const first=await assistant(e,{step:'write',brief:brief+'\n'+a.analysis});
+  let draft=first.draft,reviewed=false;
+  try{
+    draft=(await assistant(e,{step:'review',brief:language+' · '+goal+'\n'+JSON.stringify(draft)})).draft;
+    reviewed=true;
+  }catch{/* Retain a valid first version for manual review. */}
+  const item={productUrl:product.url,name:product.name,goal,language,topic,where,draft,reviewed,analysis:a.analysis,at:new Date().toISOString()};
+  await putEncrypted(e,'outreach-proposal-v1',item);
+  return {item};
+}
+export async function studyDraft(e,options){
+  const {value:w}=await workspace(e),feed=(await box(e,'outreach-feed-v1'))?.value;
+  const {item}=await editorialProposal(e,w,{feed,rank:[]},options.language,options.productUrl,options.facts);
+  return {reviewed:item.reviewed,messages:item.draft.emails.length,hasLanding:!!item.draft.headline};
+}
 export async function studySources(e,term,city){
   const {value:w}=await workspace(e);
   const feed=await desk(e,w,{op:'radar',term,city},agentAPI);
