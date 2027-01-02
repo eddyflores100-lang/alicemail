@@ -161,15 +161,17 @@ async function githubDevice(e,op){
   await e.STORE.delete(githubDeviceKey);
   return {status:'linked',login:user.login};
 }
-async function start(e,p,email){
+const gmailSendScope="https://www.googleapis.com/auth/gmail.send";
+async function start(e,p,email,reply=false){
+  requireThat(!reply||(p==="Gmail"&&email===e.OWNER),"Respuesta manual disponible solo para el buzón principal.",403);
   requireThat(Object.hasOwn(configs,p)&&await configured(e,p),'Falta configurar el cliente OAuth de '+p,409);
   const verifier=random(),state=random(),[url,,scope]=configs[p];
   const client=await oauthClient(e,p);
-  const params=new URLSearchParams({state,client_id:client.id,response_type:'code',redirect_uri:callbackFor(p),scope,
+  const params=new URLSearchParams({state,client_id:client.id,response_type:'code',redirect_uri:callbackFor(p),scope:reply?scope+" "+gmailSendScope:scope,
     code_challenge_method:'S256',code_challenge:await hash(verifier)});
   if(email)params.set('login_hint',email);
   if(p==='Gmail'){params.set('access_type','offline');params.set('prompt','consent')}
-  await putEncrypted(e,'oauth/'+state,{p,email,verifier,redirectUri:callbackFor(p),expires:Date.now()+600000},'');
+  await putEncrypted(e,'oauth/'+state,{p,email,verifier,redirectUri:callbackFor(p),expires:Date.now()+600000,reply:!!reply},'');
   return {url:url+'?'+params};
 }
 async function exchange(e,p,fields){
@@ -179,7 +181,7 @@ async function exchange(e,p,fields){
   else Object.assign(fields,{client_id,client_secret});
   const v=await remote(configs[p][1],{method:'POST',headers,body:new URLSearchParams(fields)});
   requireThat(v.access_token,'Vuelve a autorizar la cuenta.',403);
-  return {access:v.access_token,refresh:v.refresh_token||fields.refresh_token,expires:Date.now()+1000*(v.expires_in||31536000)};
+  return {access:v.access_token,refresh:v.refresh_token||fields.refresh_token,expires:Date.now()+1000*(v.expires_in||31536000),scope:String(v.scope||"")};
 }
 const api=(url,token,opts={})=>remote(url,{...opts,headers:{Authorization:'Bearer '+token,Accept:'application/json',...opts.headers}});
 const gmail='https://gmail.googleapis.com/gmail/v1/users/me',ms='https://graph.microsoft.com/v1.0/me',host='https://api.mail.hostinger.com/api/v1';
@@ -198,6 +200,7 @@ async function complete(e,u){
   requireThat(await putEncrypted(e,key,{expires:0},tmp.etag),'Solicitud ya procesada.',409);
   const t=await exchange(e,p,{grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:expected});
   if(email)requireThat((await identity(p,t.access))?.toLowerCase()===email,'La cuenta autorizada no corresponde al correo registrado.',403);
+  if(tmp.value.reply)requireThat(t.scope.split(" ").includes(gmailSendScope),"No se concedió el permiso de envío. Se conserva la conexión anterior.",403);
   await putEncrypted(e,await ref(p,email),t);
   await e.STORE.delete(key);
   return new Response(null,{status:303,headers:{Location:(p==='Gmail'?GMAIL_ORIGIN+'/admin/':ORIGIN+'/')+(email?'#senders':'#tools'),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
@@ -209,6 +212,7 @@ async function tokenFor(e,p,email){
   if(t.expires>Date.now()+60000)return t.access;
   requireThat(t.refresh,'Vuelve a autorizar el proveedor.',401);
   const next=await exchange(e,p,{grant_type:'refresh_token',refresh_token:t.refresh});
+  if(!next.scope)next.scope=t.scope||"";
   requireThat(await putEncrypted(e,key,next,row.etag),'Conexión actualizada. Vuelve a intentarlo.',409);
   return next.access;
 }
@@ -280,6 +284,35 @@ async function mailbox(e,{provider:p,email,id,op,read}){
   }
   return {items};
 }
+// Human-confirmed reply to one genuine inbox message, only from the administrator's Gmail.
+async function manualReply(e,w,email,b){
+  requireThat(email===e.OWNER&&b.provider==="Gmail"&&w.senders.some(x=>x.email===email&&x.provider==="Gmail"),"Respuesta disponible solo para el buzón principal.",403);
+  const row=await box(e,await ref("Gmail",email));
+  requireThat(row?.value?.scope?.split(" ").includes(gmailSendScope),"Autoriza el permiso de respuesta manual.",403);
+  requireThat(typeof b.id==="string"&&/^[a-zA-Z0-9_-]{1,100}$/.test(b.id)&&typeof b.body==="string"&&b.body.trim().length>0&&b.body.length<=8000&&b.confirm===true,"Confirma una respuesta individual.");
+  const token=await tokenFor(e,"Gmail",email);
+  const m=await api(gmail+"/messages/"+encodeURIComponent(b.id)+"?format=metadata",token);
+  const h=m.payload?.headers,from=hdr(h,"from"),replyTo=hdr(h,"reply-to");
+  const address=from.match(/<([^<>]+)>$/)?.[1]||from.trim();
+  requireThat(m.labelIds?.includes("INBOX")&&!m.labelIds.includes("SPAM")&&!m.labelIds.includes("TRASH")&&!hdr(h,"list-id")&&!hdr(h,"auto-submitted")&&!/mailer-daemon|no[-_.]?reply|postmaster/i.test(address)&&/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(address)&&address.toLowerCase()!==email&&(!replyTo||replyTo.toLowerCase().includes(address.toLowerCase())),"El mensaje no admite respuesta manual.",403);
+  const mid=hdr(h,"message-id"),subject=hdr(h,"subject");
+  requireThat(/^<[^<>\s]+>$/.test(mid)&&typeof m.threadId==="string"&&/^[a-zA-Z0-9_-]{1,100}$/.test(m.threadId)&&!/[\r\n]/.test(subject),"Cabeceras de conversación inválidas.");
+  requireThat(b.to===address.toLowerCase(),"El destinatario debe coincidir con el remitente original.",403);
+  const day=new Date().toISOString().slice(0,10),limitKey="manual-replies/"+day;
+  const state=await box(e,limitKey),entries=state?.value?.entries||[];
+  const fingerprint=await hash(m.threadId);
+  requireThat(entries.length<20&&!entries.some(x=>x.thread===fingerprint),"Límite de respuestas individuales o conversación ya respondida hoy.",429);
+  const pending={thread:fingerprint,at:new Date().toISOString(),state:"pending"};
+  requireThat(await putEncrypted(e,limitKey,{entries:[...entries,pending]},state?.etag||""),"Otra respuesta está en curso.",409);
+  const utf64=x=>btoa(String.fromCharCode(...enc.encode(x)));
+  const msg=["From: "+email,"To: "+address,"Subject: =?UTF-8?B?"+utf64(/^re:/i.test(subject)?subject:"Re: "+subject)+"?=","In-Reply-To: "+mid,"References: "+mid,"MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8","Content-Transfer-Encoding: base64","",utf64(b.body.trim())].join("\r\n");
+  const result=await api(gmail+"/messages/send",token,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({threadId:m.threadId,raw:base64(enc.encode(msg))})});
+  requireThat(result.id,"El proveedor no confirmó el envío.",502);
+  const current=await box(e,limitKey);
+  if(current)await putEncrypted(e,limitKey,{entries:current.value.entries.map(x=>x.thread===fingerprint?{...x,state:"sent",messageId:result.id}:x)},current.etag);
+  return {ok:true,id:result.id};
+}
+
 async function services(e,w){
   const tools={};
   for(const p of ['GitHub','Canva'])tools[p]={ready:await configured(e,p),linked:!!await e.STORE.head(await ref(p,''))};
@@ -290,7 +323,9 @@ async function services(e,w){
   for(const {provider:p,email} of w.senders){
     const secret=p==='Hostinger'?await hostSecret(email):null;
     const ready=secret?!!await hostToken(e,email):await configured(e,p);
-    boxes.push({email,provider:p,secret,ready,linked:secret?ready:!!await e.STORE.head(await ref(p,email))});
+    const replyEligible=p==="Gmail"&&email===e.OWNER;
+    const replyReady=replyEligible&&!!(await box(e,await ref(p,email)))?.value?.scope?.split(" ").includes(gmailSendScope);
+    boxes.push({email,provider:p,secret,ready,replyEligible,replyReady,linked:secret?ready:!!await e.STORE.head(await ref(p,email))});
   }
   return {tools,boxes,ai:!!e.AI,callback,gmailCallback};
 }
@@ -536,7 +571,8 @@ export async function route(req,e){
   else requireThat(!email&&['GitHub','Canva'].includes(p));
   if(path==='dns')return json(await diagnostics(email,clean(b.selector)));
   if(path==='mail')return json(await mailbox(e,{...b,email}));
-  if(path==='start'){requireThat(p!=='Gmail'||u.origin===GMAIL_ORIGIN,'Autoriza Gmail desde alicemail.pages.dev/admin/.',403);return json(await start(e,p,email));}
+  if(path==='manual-reply'){requireThat(u.origin===GMAIL_ORIGIN,'Usa el panel independiente de Gmail.',403);return json(await manualReply(e,w,email,b));}
+  if(path==='start'){requireThat(p!=='Gmail'||u.origin===GMAIL_ORIGIN,'Autoriza Gmail desde alicemail.pages.dev/admin/.',403);return json(await start(e,p,email,b.reply===true));}
   if(path==='disconnect'&&p!=='Hostinger'){
     await e.STORE.delete(await ref(p,email));if(p==='GitHub')await e.STORE.delete(githubDeviceKey);return json({ok:true});
   }

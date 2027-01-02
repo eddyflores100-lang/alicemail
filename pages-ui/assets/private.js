@@ -88,7 +88,7 @@ function senderCards(){
       <span class="badge ${ok?'green':'amber'}">${example?'Ejemplo':ok?'Verificado':b?.linked?'Vinculado':b?.ready?'Por autorizar':'Falta configurar'}</span></div>
       <h2>${esc(s.name)}</h2><p>${esc(s.email)}</p>${s.email==='contacto@alicelabs.site'&&data.senders.some(x=>x.email==='legal@alicelabs.site')?'<small>Alias: legal@alicelabs.site</small>':''}<small>${esc(boxName(s))}</small>
       <div class="actions">${b?.linked?btn('Probar','check:'+s.id,'small primary')+btn('Abrir','openbox:'+s.id,'small')+
-      (s.provider!=='Hostinger'?btn('Desvincular','unlink:'+s.id,'small'):''):btn(b?.ready?'Autorizar':'Configurar','link:'+s.id,'small primary')}
+      (s.provider!=='Hostinger'?btn('Desvincular','unlink:'+s.id,'small'):'')+(b?.replyEligible?btn(b.replyReady?'Respuestas listas':'Autorizar respuestas','reply-activate:'+s.id,'small'):''):btn(b?.ready?'Autorizar':'Configurar','link:'+s.id,'small primary')}
       ${btn('DNS','dns:'+s.id,'small','ShieldCheck')}</div></article>`;
   }).join('')||empty('Mail','Registra un buzón');
 }
@@ -596,6 +596,13 @@ async function privateAction(act,key){
       }
       return location.assign((await request('start',params)).url);
     }
+    case 'reply-activate':{
+      if(!s||!boxStatus(s)?.replyEligible)return toast('Solo Gmail principal.');
+      if(boxStatus(s)?.replyReady)return toast('Permiso concedido. Responde desde Bandeja.');
+      if(location.origin!=='https://alicemail.pages.dev')return location.assign(privateOrigin+'/#senders');
+      if(!confirm('¿Autorizar envío de respuestas individuales desde '+s.email+'? No activa campañas ni envíos automáticos.'))return;
+      return location.assign((await request('start',{...params,reply:true})).url);
+    }
     case 'unlink':if(p==='Gumroad')return showModal('Desvincular Gumroad',note('Elimina la credencial guardada. También puedes revocarla en Gumroad.'),'gumroad-unlink:Gumroad','Desvincular');return showModal('Desvincular',note('Se eliminará el acceso guardado de '+esc(s?.email||p)+' en AliceMail. También puedes revocarlo desde el proveedor.'),'disconnect:'+key,'Desvincular');
     case 'disconnect':await request('disconnect',params);verified.delete(s?.email);closeModal();return render();
     case 'check':{
@@ -623,9 +630,25 @@ async function privateAction(act,key){
       try{
         const r=await request('mail',{...creds(b),op:'message',id:m.id});
         if(!el.isConnected)return;
-        showModal(m.subject||'Mensaje',`<p>${esc(m.from)}</p><details><summary>Autenticación declarada</summary><pre>${esc(r.auth||'Cabecera no disponible')}</pre></details><pre>${esc(r.body||'Sin texto disponible')}</pre>`,'flag:'+key,m.unread?'Marcar leído':'Marcar no leído');
+        const info=await request('status');statusInfo=info;
+        showModal(m.subject||'Mensaje',`<p>${esc(m.from)}</p><details><summary>Autenticación declarada</summary><pre>${esc(r.auth||'Cabecera no disponible')}</pre></details><pre>${esc(r.body||'Sin texto disponible')}</pre>`+(boxStatus(b)?.replyReady?btn('Responder','reply-compose:'+key,'primary'):'') ,'flag:'+key,m.unread?'Marcar leído':'Marcar no leído');
       }catch(e){el.textContent=e.message}
       return;
+    }
+    case 'reply-compose':{
+      const m=messages[Number(key)],b=find('senders',boxId);
+      if(!m||!boxStatus(b)?.replyReady)return toast('Autoriza primero las respuestas.');
+      if(location.origin!=='https://alicemail.pages.dev')return toast('Abre el panel alicemail.pages.dev/admin para responder.');
+      const to=(m.from.match(/<([^<>]+)>$/)?.[1]||m.from.trim()).toLowerCase();
+      if(!validMail(to))return toast('Remitente no válido.');
+      return showModal('Responder individualmente',note('Desde '+esc(b.email)+' · Para '+esc(to))+field('Mensaje','manualReplyBody','','textarea',true)+note('Sin destinatarios adicionales ni seguimiento de aperturas.'),'reply-send:'+key,'Confirmar envío');
+    }
+    case 'reply-send':{
+      const m=messages[Number(key)],b=find('senders',boxId),body=val('manualReplyBody');
+      if(!m||!boxStatus(b)?.replyReady||!body)return toast('Escribe una respuesta.');
+      const to=(m.from.match(/<([^<>]+)>$/)?.[1]||m.from.trim()).toLowerCase();
+      if(!confirm('¿Enviar esta respuesta a '+to+' desde '+b.email+'?'))return;
+      await request('manual-reply',{...creds(b),id:m.id,to,body,confirm:true});closeModal();toast('Respuesta aceptada por Gmail.');return;
     }
     case 'flag':{
       const m=messages[key],read=m.unread;

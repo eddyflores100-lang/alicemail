@@ -180,3 +180,27 @@ test('CRM folders and exact Ecuador day filters preserve send history',async t=>
   const a=await (await run('crm-registry',{kind:'crm',folder:'bounces'})).json();assert.equal(a.count,1);assert.equal(a.items[0].status,'Rebote');assert.equal(a.folders.hot,1);assert.equal(a.folders.revisit,1);
   const b=await (await run('crm-registry',{kind:'mail',date:'2026-12-31'})).json();assert.equal(b.count,1);
 });
+
+test('Manual replies require authenticated primary Gmail, original inbox sender and explicit confirmation; duplicate denied',async t=>{
+  const {e,run}=fixture(t),email=env.OWNER,params={provider:'Gmail',email};
+  e.STORE.put('initial.json',JSON.stringify({products:[],senders:[{...params,id:'owner'},{provider:'Gmail',email:'other@example.com',id:'other'}]}));
+  let sent=0;
+  t.mock.method(globalThis,'fetch',async(url,opt)=>{
+    if(url.endsWith('/certs'))return Response.json({keys:[{kid:'test',...publicKey.export({format:'jwk'})}]});
+    if(url.includes('oauth2.googleapis.com'))return Response.json({access_token:'test',refresh_token:'refresh',scope:'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send'});
+    if(url.endsWith('/profile'))return Response.json({emailAddress:email});
+    if(url.includes('/messages/received?'))return Response.json({id:'received',threadId:'thread-1',labelIds:['INBOX'],payload:{headers:[{name:'From',value:'Customer <customer@example.net>'},{name:'Subject',value:'Question'},{name:'Message-ID',value:'<id@example.net>'}]}});
+    if(url.endsWith('/messages/send')){sent++;let msg=JSON.parse(opt.body);assert.equal(msg.threadId,'thread-1');assert.match(Buffer.from(msg.raw,'base64url').toString(),/To: customer@example.net/);return Response.json({id:'sent-1'})}
+    throw Error('Unexpected network '+url);
+  });
+  assert.equal((await run('start',{provider:'Gmail',email:'other@example.com',reply:true})).status,403);
+  const start=await (await run('start',{...params,reply:true})).json();
+  const auth=new URL(start.url);assert.match(auth.searchParams.get('scope'),/gmail.send/);
+  const cb=await worker.fetch(new Request(origin+'/api/callback?code=test&state='+auth.searchParams.get('state'),{headers:{'Cf-Access-Jwt-Assertion':token()}}),e);assert.equal(cb.status,303);
+  const status=await (await run('status')).json();assert.equal(status.boxes[0].replyReady,true);assert.equal(status.boxes[1].replyReady,false);
+  const reply={...params,id:'received',to:'customer@example.net',body:'Thanks for contacting us.',confirm:true};
+  assert.equal((await run('manual-reply',{...reply,confirm:false})).status,400);
+  assert.equal((await run('manual-reply',{...reply,to:'unrelated@example.net'})).status,403);
+  assert.equal((await run('manual-reply',reply)).status,200);
+  assert.equal((await run('manual-reply',reply)).status,429);assert.equal(sent,1);
+});
